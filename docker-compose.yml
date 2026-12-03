@@ -1,17 +1,16 @@
-
 services:
   postgres:
     image: pgvector/pgvector:pg17
-    container_name: nexa-postgres
+    container_name: nexa_postgres
     restart: unless-stopped
 
     environment:
-      POSTGRES_DB: nexa_db
-      POSTGRES_USER: nexa_user
-      POSTGRES_PASSWORD: nexa_dev_password
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
 
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
 
     volumes:
       - nexa_postgres_data:/var/lib/postgresql/data
@@ -19,26 +18,23 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - pg_isready -U nexa_user -d nexa_db
-      interval: 5s
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
       timeout: 5s
       retries: 5
 
   redis:
     image: redis:7-alpine
-    container_name: nexa-redis
+    container_name: nexa_redis
     restart: unless-stopped
 
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
 
     healthcheck:
-      test:
-        - CMD
-        - redis-cli
-        - ping
-      interval: 5s
-      timeout: 3s
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
       retries: 5
 
 volumes:
