@@ -1,24 +1,28 @@
 
-from logging.config import fileConfig
+import sys
+from pathlib import Path
+    
+# Add backend directory to Python import path FIRST
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND_DIR))
 
+from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine, pool
 
 from app.core.config import get_settings
 from app.core.database import Base
-
-# Import every model so SQLAlchemy registers its tables.
 import app.models  # noqa: F401
 
-
+# Alembic configuration
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-
 settings = get_settings()
 
+# SQLAlchemy metadata
 target_metadata = Base.metadata
 
 
