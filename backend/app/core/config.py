@@ -20,6 +20,14 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15   
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    MAX_UPLOAD_SIZE_MB: int = 20
+
+    DOCUMENT_STORAGE_DIR: Path = (
+        Path(__file__).resolve().parents[2]
+        / "storage"
+        / "documents"
+    )
+
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
 
