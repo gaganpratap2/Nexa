@@ -10,6 +10,8 @@ from fastapi import (
     HTTPException,
     UploadFile,
     status,
+    Query,
+    Response,
 )
 from sqlalchemy.orm import Session
 
@@ -19,6 +21,9 @@ from app.core.database import get_db
 from app.models.document import Document
 from app.models.membership import OrganizationMember
 from app.schemas.document import DocumentUploadResponse
+from fastapi.responses import FileResponse
+
+from app.services.document_access import get_organization_document
 from app.services.document_storage import (
     UploadTooLargeError,
     delete_stored_file,
@@ -150,3 +155,157 @@ def upload_document(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Could not save the uploaded document.",
         ) from exc
+
+
+@router.get(
+    "/organizations/{organization_id}/documents",
+    response_model=list[DocumentUploadResponse],
+    status_code=status.HTTP_200_OK,
+)
+def list_documents(
+    organization_id: UUID,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    membership: OrganizationMember = Depends(
+        require_org_roles("owner", "admin", "analyst", "viewer")
+    ),
+    db: Session = Depends(get_db), 
+):
+    documents = (
+        db.query(Document)
+        .filter(
+            Document.organization_id == membership.organization_id
+        )
+        .order_by(
+            Document.created_at.desc(),
+            Document.id.desc(), 
+        )
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    return documents
+
+
+
+
+@router.get(
+    "/organizations/{organization_id}/documents/{document_id}",
+    response_model=DocumentUploadResponse,
+    status_code=status.HTTP_200_OK,
+)
+def retrieve_document(
+    organization_id: UUID,
+    document_id: UUID,
+    membership: OrganizationMember = Depends(
+        require_org_roles("owner", "admin", "analyst", "viewer")
+    ),
+    db: Session = Depends(get_db),
+):
+    document = get_organization_document(
+        db=db,
+        document_id=document_id,
+        organization_id=membership.organization_id,
+    )
+
+    return document
+
+
+
+
+
+@router.get(
+    "/organizations/{organization_id}/documents/{document_id}/download",
+    response_class=FileResponse,
+    status_code=status.HTTP_200_OK,
+)
+def download_document(
+    organization_id: UUID,
+    document_id: UUID,
+    membership: OrganizationMember = Depends(
+        require_org_roles("owner", "admin", "analyst", "viewer")
+    ),
+    db: Session = Depends(get_db),
+):
+    document = get_organization_document(
+        db=db,
+        document_id=document_id,
+        organization_id=membership.organization_id,
+    )
+
+    settings = get_settings()
+
+    storage_root = Path(settings.DOCUMENT_STORAGE_DIR).resolve()
+    file_path = (storage_root / document.storage_key).resolve()
+
+    # Prevent storage keys from escaping the document storage directory.
+    if file_path.parent != storage_root:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document file not found",
+        )
+
+    if not file_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document file not found",
+        )
+
+    return FileResponse(
+        path=file_path,
+        media_type=document.content_type,
+        filename=document.filename,
+    )
+
+
+
+
+
+@router.delete(
+    "/organizations/{organization_id}/documents/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_document(
+    organization_id: UUID,
+    document_id: UUID,
+    membership: OrganizationMember = Depends(
+        require_org_roles("owner", "admin")
+    ),
+    db: Session = Depends(get_db),
+):
+    document = get_organization_document(
+        db=db,
+        document_id=document_id,
+        organization_id=membership.organization_id,
+    )
+
+    storage_key = document.storage_key
+    settings = get_settings()
+
+    # Delete the database record first so it is no longer accessible.
+    try:
+        db.delete(document)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not delete document record")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not delete the document.",
+        )
+
+    # Then remove the physical file using the safe storage helper.
+    try:
+        delete_stored_file(
+            settings.DOCUMENT_STORAGE_DIR,
+            storage_key,
+        )
+    except (OSError, ValueError):
+        # The database record is already deleted. Log the orphaned-file
+        # condition so it can be cleaned up operationally.
+        logger.exception(
+            "Document record deleted, but physical file cleanup failed"
+        )
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
