@@ -1,4 +1,3 @@
-
 import logging
 from pathlib import Path
 from uuid import UUID
@@ -14,6 +13,8 @@ from fastapi import (
     Response,
 )
 from sqlalchemy.orm import Session
+
+from typing import Literal
 
 from app.api.authorization import require_org_roles
 from app.core.config import get_settings
@@ -157,6 +158,7 @@ def upload_document(
         ) from exc
 
 
+
 @router.get(
     "/organizations/{organization_id}/documents",
     response_model=list[DocumentUploadResponse],
@@ -166,19 +168,53 @@ def list_documents(
     organization_id: UUID,
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
+    document_status: Literal[
+        "pending",
+        "processing",
+        "completed",
+        "failed",
+    ] | None = Query(default=None, alias="status"),
+    search: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=255,
+    ),
     membership: OrganizationMember = Depends(
         require_org_roles("owner", "admin", "analyst", "viewer")
     ),
-    db: Session = Depends(get_db), 
+    db: Session = Depends(get_db),
 ):
-    documents = (
-        db.query(Document)
-        .filter(
-            Document.organization_id == membership.organization_id
+    # Always restrict results to the authenticated member's organization.
+    query = db.query(Document).filter(
+        Document.organization_id == membership.organization_id
+    )
+
+    # Optional status filtering.
+    if document_status is not None:
+        query = query.filter(
+            Document.status == document_status
         )
+
+    # Optional case-insensitive filename search.
+    if search is not None:
+        search_term = search.strip()
+
+        if not search_term:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Search term cannot be empty.",
+            )
+
+        query = query.filter(
+            Document.filename.ilike(f"%{search_term}%")
+        )
+
+    # Stable ordering ensures predictable pagination.
+    documents = (
+        query
         .order_by(
             Document.created_at.desc(),
-            Document.id.desc(), 
+            Document.id.desc(),
         )
         .offset(skip)
         .limit(limit)
@@ -186,6 +222,9 @@ def list_documents(
     )
 
     return documents
+
+
+
 
 
 

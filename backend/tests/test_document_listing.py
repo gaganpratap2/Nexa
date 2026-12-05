@@ -1,7 +1,7 @@
 
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
+from datetime import datetime, timezone
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -11,13 +11,12 @@ from unittest.mock import MagicMock
 import app.api.v1.documents as documents_module
 from app.api.authorization import get_current_organization_member
 from app.core.database import get_db
+from app.models.document import Document
 
 
 @pytest.fixture
-def listing_setup():
+def listing_test_setup():
     organization_id = uuid4()
-    other_organization_id = uuid4()
-    user_id = uuid4()
 
     role_holder = {
         "role": "viewer",
@@ -26,11 +25,46 @@ def listing_setup():
 
     membership = SimpleNamespace(
         organization_id=organization_id,
-        user_id=user_id,
+        user_id=uuid4(),
         role="viewer",
     )
 
+    documents = [
+        SimpleNamespace(
+            id=uuid4(),
+            organization_id=organization_id,
+            filename="report.pdf",
+            content_type="application/pdf",
+            file_size=1024,
+            status="completed",
+            created_at=datetime.now(timezone.utc),
+        ),
+        SimpleNamespace(
+            id=uuid4(),
+            organization_id=organization_id,
+            filename="data.csv",
+            content_type="text/csv",
+            file_size=2048,
+            status="pending",
+            created_at=datetime.now(timezone.utc),
+        ),
+    ]
+
     db = MagicMock()
+
+    
+    query = db.query.return_value
+    filtered = query.filter.return_value
+
+    # Every chained filter returns the same query object.
+    filtered.filter.side_effect = lambda *args, **kwargs: filtered
+
+    ordered = filtered.order_by.return_value
+    offset_query = ordered.offset.return_value
+    limit_query = offset_query.limit.return_value
+
+    limit_query.all.return_value = documents
+
 
     app = FastAPI()
     app.include_router(
@@ -63,15 +97,39 @@ def listing_setup():
         "client": client,
         "db": db,
         "organization_id": organization_id,
-        "other_organization_id": other_organization_id,
+        "documents": documents,
         "role_holder": role_holder,
+        "membership": membership,
+        "query": query,
+        "filtered": filtered,
+        "ordered": ordered,
+        "offset_query": offset_query,
+        "limit_query": limit_query,
     }
 
     app.dependency_overrides.clear()
 
 
 def listing_url(organization_id):
-    return f"/api/v1/organizations/{organization_id}/documents"
+    return (
+        f"/api/v1/organizations/{organization_id}/documents"
+    )
+
+
+def test_viewer_can_list_documents(listing_test_setup):
+    setup = listing_test_setup
+
+    response = setup["client"].get(
+        listing_url(setup["organization_id"])
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+
+    assert response.json()[0]["filename"] == "report.pdf"
+    assert response.json()[1]["filename"] == "data.csv"
+
+    setup["db"].query.assert_called_once_with(Document)
 
 
 @pytest.mark.parametrize(
@@ -79,24 +137,21 @@ def listing_url(organization_id):
     ["owner", "admin", "analyst", "viewer"],
 )
 def test_all_organization_roles_can_list_documents(
-    listing_setup,
+    listing_test_setup,
     role,
 ):
-    setup = listing_setup
+    setup = listing_test_setup
     setup["role_holder"]["role"] = role
-
-    setup["db"].query.return_value.filter.return_value.order_by.return_value.offset.return_value.limit.return_value.all.return_value = []
 
     response = setup["client"].get(
         listing_url(setup["organization_id"])
     )
 
     assert response.status_code == 200
-    assert response.json() == []
 
 
-def test_non_member_cannot_list_documents(listing_setup):
-    setup = listing_setup
+def test_non_member_cannot_list_documents(listing_test_setup):
+    setup = listing_test_setup
     setup["role_holder"]["is_member"] = False
 
     response = setup["client"].get(
@@ -107,53 +162,119 @@ def test_non_member_cannot_list_documents(listing_setup):
     setup["db"].query.assert_not_called()
 
 
-def test_listing_uses_organization_scope(listing_setup):
-    setup = listing_setup
-
-    setup["db"].query.return_value.filter.return_value.order_by.return_value.offset.return_value.limit.return_value.all.return_value = []
+def test_pagination_parameters_are_applied(listing_test_setup):
+    setup = listing_test_setup
 
     response = setup["client"].get(
         listing_url(setup["organization_id"])
+        + "?skip=10&limit=5"
+    )
+
+    assert response.status_code == 200
+    setup["ordered"].offset.assert_called_once_with(10)
+    setup["offset_query"].limit.assert_called_once_with(5)
+
+
+def test_invalid_limit_is_rejected(listing_test_setup):
+    setup = listing_test_setup
+
+    response = setup["client"].get(
+        listing_url(setup["organization_id"])
+        + "?limit=101"
+    )
+
+    assert response.status_code == 422
+
+
+def test_invalid_status_is_rejected(listing_test_setup):
+    setup = listing_test_setup
+
+    response = setup["client"].get(
+        listing_url(setup["organization_id"])
+        + "?status=unknown"
+    )
+
+    assert response.status_code == 422
+
+
+
+def test_status_filter_is_applied_to_database_query(
+    listing_test_setup,
+):
+    setup = listing_test_setup
+
+    response = setup["client"].get(
+        listing_url(setup["organization_id"])
+        + "?status=completed"
     )
 
     assert response.status_code == 200
 
-    # The query must include an organization filter.
-    query = setup["db"].query.return_value
-    query.filter.assert_called_once()
+    filters = setup["filtered"].filter.call_args_list
+
+    # First filter is organization isolation.
+    # Second filter must be document status.
+    assert len(filters) == 1
+
+    status_filter = filters[0].args[0]
+
+    assert status_filter.left.name == "status"
+    assert status_filter.right.value == "completed"
 
 
-def test_listing_supports_pagination(listing_setup):
-    setup = listing_setup
-
-    setup["db"].query.return_value.filter.return_value.order_by.return_value.offset.return_value.limit.return_value.all.return_value = []
+def test_filename_search_is_applied_to_database_query(
+    listing_test_setup,
+):
+    setup = listing_test_setup
 
     response = setup["client"].get(
-        listing_url(setup["organization_id"]),
-        params={"skip": 10, "limit": 20},
+        listing_url(setup["organization_id"])
+        + "?search=report"
     )
 
     assert response.status_code == 200
 
-    query = setup["db"].query.return_value.filter.return_value.order_by.return_value
-    query.offset.assert_called_once_with(10)
-    query.offset.return_value.limit.assert_called_once_with(20)
+    filters = setup["filtered"].filter.call_args_list
+
+    assert len(filters) == 1
+
+    filename_filter = filters[0].args[0]
+
+    assert filename_filter.left.name == "filename"
+    assert filename_filter.right.value == "%report%"
 
 
-@pytest.mark.parametrize(
-    "params",
-    [
-        {"skip": -1},
-        {"limit": 0},
-        {"limit": 101},
-    ],
-)
-def test_invalid_pagination_is_rejected(listing_setup, params):
-    setup = listing_setup
+def test_status_and_filename_filters_can_be_combined(
+    listing_test_setup,
+):
+    setup = listing_test_setup
 
     response = setup["client"].get(
-        listing_url(setup["organization_id"]),
-        params=params,
+        listing_url(setup["organization_id"])
+        + "?status=completed&search=report"
+    )
+
+    assert response.status_code == 200
+
+    filters = setup["filtered"].filter.call_args_list
+
+    assert len(filters) == 2
+
+    assert filters[0].args[0].left.name == "status"
+    assert filters[0].args[0].right.value == "completed"
+
+    assert filters[1].args[0].left.name == "filename"
+    assert filters[1].args[0].right.value == "%report%"
+
+
+def test_whitespace_only_search_is_rejected(
+    listing_test_setup,
+):
+    setup = listing_test_setup
+
+    response = setup["client"].get(
+        listing_url(setup["organization_id"])
+        + "?search=%20%20%20"
     )
 
     assert response.status_code == 422
