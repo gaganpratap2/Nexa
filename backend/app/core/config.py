@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15   
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    DOCUMENT_PROCESSING_TIMEOUT_SECONDS: int = 900
+
     MAX_UPLOAD_SIZE_MB: int = 20
 
     DOCUMENT_STORAGE_DIR: Path = (

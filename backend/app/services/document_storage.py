@@ -26,7 +26,7 @@ class StoredFile:
     storage_key: str
     file_size: int
 
-def save_uploaded_file(source: BinaryIO , original_filename : str , storage_dir : dir , max_size_bytes : int ) -> StoredFile:
+def save_uploaded_file(source: BinaryIO , original_filename : str , storage_dir : Path , max_size_bytes : int ) -> StoredFile:
     """
     Save an uploaded file using a generated storage key.
 

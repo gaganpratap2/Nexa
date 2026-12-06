@@ -1,4 +1,3 @@
-
 import uuid
 
 from datetime import datetime
@@ -77,6 +76,11 @@ class Document(Base):
         String(30),
         default="pending",
         nullable=False,
+    )
+
+    processing_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
 
     metadata_json: Mapped[dict] = mapped_column(

@@ -28,6 +28,16 @@ def upload_test_setup(tmp_path, monkeypatch):
 
     db = MagicMock()
 
+    enqueue_task = MagicMock()
+
+    monkeypatch.setattr(
+        documents_module,
+        "process_document_task",
+        SimpleNamespace(delay=enqueue_task),
+    )
+
+    # "enqueue_task": enqueue_task,
+
     # Simulate SQLAlchemy assigning database-generated fields.
     def fake_flush():
         document = db.add.call_args.args[0]
@@ -81,6 +91,7 @@ def upload_test_setup(tmp_path, monkeypatch):
         "organization_id": organization_id,
         "storage_dir": tmp_path,
         "role_holder": role_holder,
+        "enqueue_task": enqueue_task,
     }
 
     app.dependency_overrides.clear()
@@ -123,6 +134,11 @@ def test_analyst_can_upload_valid_pdf(upload_test_setup):
 
     stored_files = list(setup["storage_dir"].iterdir())
     assert len(stored_files) == 1
+
+    setup["enqueue_task"].assert_called_once_with(
+        data["id"],
+        str(organization_id),
+    )
 
 
 def test_viewer_cannot_upload_document(upload_test_setup):
@@ -246,3 +262,41 @@ def test_database_failure_removes_uploaded_file(upload_test_setup):
 
     # The file must be removed if database persistence fails.
     assert list(setup["storage_dir"].iterdir()) == []
+    setup["enqueue_task"].assert_not_called()
+
+
+
+def test_queue_failure_preserves_uploaded_document(upload_test_setup):
+    setup = upload_test_setup
+
+    setup["enqueue_task"].side_effect = Exception(
+        "Redis is unavailable"
+    )
+
+    response = setup["client"].post(
+        upload_url(setup["organization_id"]),
+        files={
+            "file": (
+                "report.pdf",
+                b"%PDF-1.7\nSample PDF document",
+                "application/pdf",
+            )
+        },
+    )
+
+    assert response.status_code == 503
+    assert "Document ID:" in response.json()["detail"]
+
+    # Database persistence succeeded.
+    setup["db"].add.assert_called_once()
+    setup["db"].commit.assert_called_once()
+
+    # The uploaded file must remain available for retry.
+    stored_files = list(setup["storage_dir"].iterdir())
+    assert len(stored_files) == 1
+
+    # The document remains pending because processing wasn't scheduled.
+    document = setup["db"].add.call_args.args[0]
+    assert document.status == "pending"
+
+    setup["enqueue_task"].assert_called_once()

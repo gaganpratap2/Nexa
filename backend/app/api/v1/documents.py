@@ -23,6 +23,7 @@ from app.models.document import Document
 from app.models.membership import OrganizationMember
 from app.schemas.document import DocumentUploadResponse
 from fastapi.responses import FileResponse
+from app.tasks.document_tasks import process_document_task
 
 from app.services.document_access import get_organization_document
 from app.services.document_storage import (
@@ -134,28 +135,49 @@ def upload_document(
         db.refresh(document)
         db.commit()
 
-        return document
-
     except Exception as exc:
-        # If database insertion fails, do not leave an orphaned file.
         db.rollback()
 
         try:
             delete_stored_file(
-                storage_dir=settings.DOCUMENT_STORAGE_DIR,
-                storage_key=stored_file.storage_key,
+                settings.DOCUMENT_STORAGE_DIR,
+                stored_file.storage_key,
             )
         except OSError:
             logger.exception(
-                "Failed to clean up stored file after database failure."
+                "Could not remove uploaded file after database failure."
             )
 
-        logger.exception("Document upload database operation failed.")
+        logger.exception("Could not save the uploaded document.")
 
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=500,
             detail="Could not save the uploaded document.",
         ) from exc
+
+    # Queue processing only after the database commit succeeds.
+    try:
+        process_document_task.delay(
+            str(document.id),
+            str(membership.organization_id),
+        )
+    except Exception as exc:
+        logger.exception(
+            "Document was saved, but processing could not be scheduled. "
+            "Document ID: %s",
+            document.id,
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Document was uploaded but processing could not be scheduled. "
+                f"Document ID: {document.id}. "
+                "Please retry processing."
+            ),
+        ) from exc
+
+    return document
 
 
 
