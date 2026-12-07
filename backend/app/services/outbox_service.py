@@ -16,7 +16,6 @@ def create_document_processing_event(
 ) -> OutboxEvent:
     """
     Add a document-processing event to the current transaction.
-
     The caller owns the transaction and must commit the
     document change and event together.
     """

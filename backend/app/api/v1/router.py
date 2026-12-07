@@ -6,6 +6,7 @@ from app.api.v1.organization_access import (
 )
 router = APIRouter()
 from app.api.v1.documents import router as documents_router
+from app.api.v1.search import router as search_router
 
 
 @router.get("/health")
@@ -19,3 +20,4 @@ def health_check():
 router.include_router(auth_router)
 router.include_router(organization_access_router)
 router.include_router(documents_router)
+router.include_router(search_router)
