@@ -2,13 +2,15 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
-
-import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
 from unittest.mock import MagicMock
 
+import pytest
+
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
 import app.api.v1.documents as documents_module
+
 from app.api.authorization import get_current_organization_member
 from app.core.database import get_db
 
@@ -18,7 +20,10 @@ def upload_test_setup(tmp_path, monkeypatch):
     organization_id = uuid4()
     user_id = uuid4()
 
-    role_holder = {"role": "analyst", "is_member": True}
+    role_holder = {
+        "role": "analyst",
+        "is_member": True,
+    }
 
     membership = SimpleNamespace(
         organization_id=organization_id,
@@ -28,15 +33,14 @@ def upload_test_setup(tmp_path, monkeypatch):
 
     db = MagicMock()
 
-    enqueue_task = MagicMock()
+    # Mock the outbox event creation helper.
+    mock_create_event = MagicMock()
 
     monkeypatch.setattr(
         documents_module,
-        "process_document_task",
-        SimpleNamespace(delay=enqueue_task),
+        "create_document_processing_event",
+        mock_create_event,
     )
-
-    # "enqueue_task": enqueue_task,
 
     # Simulate SQLAlchemy assigning database-generated fields.
     def fake_flush():
@@ -45,6 +49,7 @@ def upload_test_setup(tmp_path, monkeypatch):
         document.created_at = datetime.now(timezone.utc)
 
     db.flush.side_effect = fake_flush
+
     db.refresh.side_effect = lambda document: None
 
     settings = SimpleNamespace(
@@ -59,6 +64,7 @@ def upload_test_setup(tmp_path, monkeypatch):
     )
 
     app = FastAPI()
+
     app.include_router(
         documents_module.router,
         prefix="/api/v1",
@@ -91,7 +97,7 @@ def upload_test_setup(tmp_path, monkeypatch):
         "organization_id": organization_id,
         "storage_dir": tmp_path,
         "role_holder": role_holder,
-        "enqueue_task": enqueue_task,
+        "mock_create_event": mock_create_event,
     }
 
     app.dependency_overrides.clear()
@@ -101,10 +107,23 @@ def upload_url(organization_id):
     return f"/api/v1/organizations/{organization_id}/documents"
 
 
+# ---------------------------------------------------------
+# Successful Upload
+# ---------------------------------------------------------
+
 def test_analyst_can_upload_valid_pdf(upload_test_setup):
     setup = upload_test_setup
+
     client = setup["client"]
     organization_id = setup["organization_id"]
+    db = setup["db"]
+    mock_create_event = setup["mock_create_event"]
+
+    # Verify that outbox event creation happens before commit.
+    def verify_event_created_before_commit(*args, **kwargs):
+        assert db.commit.call_count == 0
+
+    mock_create_event.side_effect = verify_event_created_before_commit
 
     response = client.post(
         upload_url(organization_id),
@@ -129,20 +148,34 @@ def test_analyst_can_upload_valid_pdf(upload_test_setup):
     # Internal storage keys must never be exposed.
     assert "storage_key" not in data
 
-    assert setup["db"].add.call_count == 1
-    assert setup["db"].commit.call_count == 1
+    # Verify database operations.
+    db.add.assert_called_once()
+    db.flush.assert_called_once()
+    db.commit.assert_called_once()
+    db.refresh.assert_called_once()
 
+    # Verify outbox event creation.
+    mock_create_event.assert_called_once()
+
+    event_kwargs = mock_create_event.call_args.kwargs
+
+    assert event_kwargs["db"] is db
+    assert str(event_kwargs["document_id"]) == data["id"]
+    assert event_kwargs["organization_id"] == organization_id
+
+    # Verify uploaded file exists.
     stored_files = list(setup["storage_dir"].iterdir())
+
     assert len(stored_files) == 1
 
-    setup["enqueue_task"].assert_called_once_with(
-        data["id"],
-        str(organization_id),
-    )
 
+# ---------------------------------------------------------
+# Authorization Tests
+# ---------------------------------------------------------
 
 def test_viewer_cannot_upload_document(upload_test_setup):
     setup = upload_test_setup
+
     setup["role_holder"]["role"] = "viewer"
 
     response = setup["client"].post(
@@ -157,11 +190,14 @@ def test_viewer_cannot_upload_document(upload_test_setup):
     )
 
     assert response.status_code == 403
-    assert setup["db"].add.call_count == 0
+
+    setup["db"].add.assert_not_called()
+    setup["mock_create_event"].assert_not_called()
 
 
 def test_non_member_cannot_upload_document(upload_test_setup):
     setup = upload_test_setup
+
     setup["role_holder"]["is_member"] = False
 
     response = setup["client"].post(
@@ -176,8 +212,14 @@ def test_non_member_cannot_upload_document(upload_test_setup):
     )
 
     assert response.status_code == 404
-    assert setup["db"].add.call_count == 0
 
+    setup["db"].add.assert_not_called()
+    setup["mock_create_event"].assert_not_called()
+
+
+# ---------------------------------------------------------
+# Validation Tests
+# ---------------------------------------------------------
 
 def test_invalid_pdf_is_rejected(upload_test_setup):
     setup = upload_test_setup
@@ -194,7 +236,10 @@ def test_invalid_pdf_is_rejected(upload_test_setup):
     )
 
     assert response.status_code == 400
-    assert setup["db"].add.call_count == 0
+
+    setup["db"].add.assert_not_called()
+    setup["mock_create_event"].assert_not_called()
+
     assert list(setup["storage_dir"].iterdir()) == []
 
 
@@ -213,7 +258,10 @@ def test_unsupported_extension_is_rejected(upload_test_setup):
     )
 
     assert response.status_code == 400
-    assert setup["db"].add.call_count == 0
+
+    setup["db"].add.assert_not_called()
+    setup["mock_create_event"].assert_not_called()
+
     assert list(setup["storage_dir"].iterdir()) == []
 
 
@@ -235,14 +283,23 @@ def test_oversized_file_is_rejected(upload_test_setup):
     )
 
     assert response.status_code == 413
-    assert setup["db"].add.call_count == 0
+
+    setup["db"].add.assert_not_called()
+    setup["mock_create_event"].assert_not_called()
+
     assert list(setup["storage_dir"].iterdir()) == []
 
+
+# ---------------------------------------------------------
+# Database Failure Cleanup
+# ---------------------------------------------------------
 
 def test_database_failure_removes_uploaded_file(upload_test_setup):
     setup = upload_test_setup
 
-    setup["db"].commit.side_effect = Exception(
+    db = setup["db"]
+
+    db.commit.side_effect = Exception(
         "Simulated database failure"
     )
 
@@ -258,19 +315,30 @@ def test_database_failure_removes_uploaded_file(upload_test_setup):
     )
 
     assert response.status_code == 500
-    setup["db"].rollback.assert_called_once()
 
-    # The file must be removed if database persistence fails.
+    db.rollback.assert_called_once()
+
+    # Outbox creation happened before the commit attempt.
+    setup["mock_create_event"].assert_called_once()
+
+    # The uploaded file must be removed after database failure.
     assert list(setup["storage_dir"].iterdir()) == []
-    setup["enqueue_task"].assert_not_called()
 
 
+# ---------------------------------------------------------
+# Outbox Event Creation Failure
+# ---------------------------------------------------------
 
-def test_queue_failure_preserves_uploaded_document(upload_test_setup):
+def test_upload_rolls_back_when_outbox_event_creation_fails(
+    upload_test_setup,
+):
     setup = upload_test_setup
 
-    setup["enqueue_task"].side_effect = Exception(
-        "Redis is unavailable"
+    db = setup["db"]
+    mock_create_event = setup["mock_create_event"]
+
+    mock_create_event.side_effect = RuntimeError(
+        "Outbox insertion failed"
     )
 
     response = setup["client"].post(
@@ -284,19 +352,27 @@ def test_queue_failure_preserves_uploaded_document(upload_test_setup):
         },
     )
 
-    assert response.status_code == 503
-    assert "Document ID:" in response.json()["detail"]
+    # The upload endpoint returns HTTP 500 for database/outbox failures.
+    assert response.status_code == 500
 
-    # Database persistence succeeded.
-    setup["db"].add.assert_called_once()
-    setup["db"].commit.assert_called_once()
+    assert response.json()["detail"] == (
+        "Could not save the uploaded document."
+    )
 
-    # The uploaded file must remain available for retry.
-    stored_files = list(setup["storage_dir"].iterdir())
-    assert len(stored_files) == 1
+    # Verify document creation was attempted.
+    db.add.assert_called_once()
 
-    # The document remains pending because processing wasn't scheduled.
-    document = setup["db"].add.call_args.args[0]
-    assert document.status == "pending"
+    # The document ID was generated before outbox insertion.
+    db.flush.assert_called_once()
 
-    setup["enqueue_task"].assert_called_once()
+    # Verify outbox creation was attempted.
+    mock_create_event.assert_called_once()
+
+    # Commit must not happen when outbox creation fails.
+    db.commit.assert_not_called()
+
+    # Verify transaction rollback.
+    db.rollback.assert_called_once()
+
+    # Verify the uploaded file was deleted.
+    assert list(setup["storage_dir"].iterdir()) == []

@@ -10,6 +10,7 @@ from app.models.document_chunk import DocumentChunk
 from app.services.document_extraction import extract_document_text
 from app.services.document_chunking import chunk_extracted_pages
 from app.services.embedding_service import EmbeddingService
+from app.models.document_chunk import DocumentChunk
 
 
 class DocumentNotFoundError(Exception):
@@ -101,6 +102,18 @@ def process_document(
 
     if document is None:
         raise DocumentNotFoundError("Document not found.")
+
+    # Idempotency: a duplicate task must not process a
+    # document that has already completed successfully.
+    if document.status == "completed":
+        return (
+            db.query(DocumentChunk)
+            .filter(
+                DocumentChunk.document_id == document_id,
+                DocumentChunk.organization_id == organization_id,
+            )
+            .count()
+        )
 
     if document.status == "processing":
         raise DocumentAlreadyProcessingError(

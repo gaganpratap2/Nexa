@@ -384,7 +384,7 @@ def test_failed_chunk_replacement_preserves_existing_chunks(
     )
 
     db_session.add(existing_chunk)
-    document.status = "completed"
+    document.status = "pending"
     db_session.commit()
 
     existing_chunk_id = existing_chunk.id

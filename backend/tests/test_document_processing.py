@@ -295,5 +295,72 @@ def test_organization_id_is_used_for_document_lookup(
 
     assert filters[1].left.name == "organization_id"
     assert filters[1].right.value == setup["organization_id"]
-
     filtered_query.with_for_update.assert_called_once()
+
+
+
+
+
+def test_completed_document_processing_is_idempotent(
+    processing_setup,
+    monkeypatch,
+):
+    setup = processing_setup
+
+    # Simulate a document that has already been processed.
+    setup["document"].status = "completed"
+
+    existing_chunk_count = 2
+
+    # Mock the existing chunk count returned by the database.
+    query = setup["db"].query.return_value
+    filtered_query = query.filter.return_value
+    filtered_query.count.return_value = existing_chunk_count
+
+    # Track extraction service calls.
+    extract_mock = MagicMock()
+
+    monkeypatch.setattr(
+        processing,
+        "extract_document_text",
+        extract_mock,
+    )
+
+    # Track chunking calls.
+    chunk_mock = MagicMock()
+
+    monkeypatch.setattr(
+        processing,
+        "chunk_extracted_pages",
+        chunk_mock,
+    )
+
+    # Execute processing again.
+    result = processing.process_document(
+        db=setup["db"],
+        document_id=setup["document_id"],
+        organization_id=setup["organization_id"],
+        storage_dir=setup["storage_dir"],
+        embedding_service=setup["embedding_service"],
+    )
+
+    # Return the existing chunk count.
+    assert result == existing_chunk_count
+
+    # Document must remain completed.
+    assert setup["document"].status == "completed"
+
+    # Extraction must not run again.
+    extract_mock.assert_not_called()
+
+    # Chunking must not run again.
+    chunk_mock.assert_not_called()
+
+    # Embedding service must not run again.
+    setup["embedding_service"].embed_texts.assert_not_called()
+
+    # No new chunks should be inserted.
+    setup["db"].add_all.assert_not_called()
+
+    # Existing chunks must not be deleted.
+    setup["db"].query.return_value.filter.return_value.delete.assert_not_called()

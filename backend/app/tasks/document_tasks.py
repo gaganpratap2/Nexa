@@ -11,7 +11,7 @@ from app.services.document_processing import (
 from app.services.document_recovery import (
     recover_stale_documents as recover_stale_documents_service,
 )
-
+import app.tasks.outbox_tasks
 
 @celery_app.task(
     bind=True,
