@@ -1,8 +1,10 @@
+
+import math
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy.orm import Session
 from sqlalchemy import and_
+from sqlalchemy.orm import Session
 
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
@@ -25,9 +27,13 @@ def semantic_search(
     query: str,
     top_k: int = 5,
     embedding_service: EmbeddingService | None = None,
+    min_similarity: float | None = None,
 ) -> list[SearchResult]:
     """
-    Search completed documents in one organization using cosine similarity between normalized embeddings. Results are returned from most similar to least similar.
+    Search completed documents in one organization using cosine similarity.
+
+    Results are ordered from most similar to least similar.
+    An optional minimum similarity threshold filters weak matches.
     """
 
     if not query or not query.strip():
@@ -38,6 +44,21 @@ def semantic_search(
 
     if top_k < 1 or top_k > 50:
         raise ValueError("top_k must be between 1 and 50.")
+
+    if min_similarity is not None:
+        if (
+            isinstance(min_similarity, bool)
+            or not isinstance(min_similarity, (int, float))
+            or not math.isfinite(min_similarity)
+        ):
+            raise ValueError(
+                "min_similarity must be a finite number."
+            )
+
+        if min_similarity < -1.0 or min_similarity > 1.0:
+            raise ValueError(
+                "min_similarity must be between -1 and 1."
+            )
 
     if embedding_service is None:
         embedding_service = EmbeddingService()
@@ -51,7 +72,7 @@ def semantic_search(
 
     distance = DocumentChunk.embedding.cosine_distance(query_vector)
 
-    rows = (
+    search_query = (
         db.query(
             DocumentChunk,
             Document.filename,
@@ -70,6 +91,17 @@ def semantic_search(
             Document.status == "completed",
             DocumentChunk.embedding.is_not(None),
         )
+    )
+
+    # Convert minimum similarity into maximum cosine distance.
+    # similarity = 1 - distance
+    if min_similarity is not None:
+        search_query = search_query.filter(
+            distance <= (1.0 - float(min_similarity))
+        )
+
+    rows = (
+        search_query
         .order_by(distance.asc())
         .limit(top_k)
         .all()
@@ -77,9 +109,8 @@ def semantic_search(
 
     results = []
 
-    for chunk , filename , cosine_distance in rows:
+    for chunk, filename, cosine_distance in rows:
         similarity = 1.0 - float(cosine_distance)
-
         similarity = max(-1.0, min(1.0, similarity))
 
         results.append(

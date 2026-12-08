@@ -128,3 +128,71 @@ def test_semantic_search_rejects_non_integer_top_k(top_k):
         )
 
     db.query.assert_not_called()
+
+
+
+
+
+
+@pytest.mark.parametrize(
+    "min_similarity",
+    [-1.1, 1.1],
+)
+def test_semantic_search_rejects_out_of_range_similarity(
+    min_similarity,
+):
+    db = MagicMock()
+
+    with pytest.raises(
+        ValueError,
+        match="between -1 and 1",
+    ):
+        semantic_search(
+            db=db,
+            organization_id=uuid4(),
+            query="authentication",
+            min_similarity=min_similarity,
+            embedding_service=FakeEmbeddingService(),
+        )
+
+    db.query.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "min_similarity",
+    [True, float("nan"), float("inf"), float("-inf"), "0.5"],
+)
+def test_semantic_search_rejects_invalid_similarity(
+    min_similarity,
+):
+    db = MagicMock()
+
+    with pytest.raises(ValueError):
+        semantic_search(
+            db=db,
+            organization_id=uuid4(),
+            query="authentication",
+            min_similarity=min_similarity,
+            embedding_service=FakeEmbeddingService(),
+        )
+
+    db.query.assert_not_called()
+
+
+def test_semantic_search_accepts_similarity_threshold():
+    db, query = make_database([])
+
+    results = semantic_search(
+        db=db,
+        organization_id=uuid4(),
+        query="How does authentication work?",
+        min_similarity=0.75,
+        embedding_service=FakeEmbeddingService(),
+    )
+
+    assert results == []
+
+    # The threshold must be applied as a database filter.
+    filter_arguments = query.filter.call_args_list
+
+    assert len(filter_arguments) == 2

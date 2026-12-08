@@ -1,3 +1,4 @@
+
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -34,6 +35,7 @@ def search_organization_documents(
         organization_id=membership.organization_id,
         query=request.query,
         top_k=request.top_k,
+        min_similarity=request.min_similarity,
     )
 
     return SearchResponse(

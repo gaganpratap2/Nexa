@@ -135,6 +135,7 @@ def test_viewer_can_search_documents(
         organization_id=setup["membership"].organization_id,
         query="How does authentication work?",
         top_k=5,
+        min_similarity=None,
     )
 
 
@@ -290,6 +291,7 @@ def test_missing_query_is_rejected(
 def test_search_query_is_trimmed(
     search_test_setup,
     monkeypatch,
+    min_similarity=None,
 ):
     setup = search_test_setup
 
@@ -317,4 +319,73 @@ def test_search_query_is_trimmed(
         organization_id=setup["membership"].organization_id,
         query="authentication",
         top_k=5,
+        min_similarity=None,
     )
+
+
+
+
+
+def test_search_api_passes_similarity_threshold(
+    search_test_setup,
+    monkeypatch,
+):
+    setup = search_test_setup
+
+    mock_search = MagicMock(return_value=[])
+
+    monkeypatch.setattr(
+        search_module,
+        "semantic_search",
+        mock_search,
+    )
+
+    response = setup["client"].post(
+        search_url(setup["organization_id"]),
+        json={
+            "query": "authentication",
+            "top_k": 5,
+            "min_similarity": 0.75,
+        },
+    )
+
+    assert response.status_code == 200
+
+    mock_search.assert_called_once_with(
+        db=setup["db"],
+        organization_id=setup["membership"].organization_id,
+        query="authentication",
+        top_k=5,
+        min_similarity=0.75,
+    )
+
+
+@pytest.mark.parametrize(
+    "threshold",
+    [-1.1, 1.1],
+)
+def test_search_api_rejects_invalid_similarity_threshold(
+    search_test_setup,
+    monkeypatch,
+    threshold,
+):
+    setup = search_test_setup
+
+    mock_search = MagicMock()
+
+    monkeypatch.setattr(
+        search_module,
+        "semantic_search",
+        mock_search,
+    )
+
+    response = setup["client"].post(
+        search_url(setup["organization_id"]),
+        json={
+            "query": "authentication",
+            "min_similarity": threshold,
+        },
+    )
+
+    assert response.status_code == 422
+    mock_search.assert_not_called()
