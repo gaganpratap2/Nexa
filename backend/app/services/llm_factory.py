@@ -1,3 +1,4 @@
+
 from app.core.config import Settings, get_settings
 from app.services.llm_provider import LLMAnswerGenerator
 from app.services.openai_provider import OpenAIProvider
@@ -29,6 +30,7 @@ def create_answer_generator(
     provider = OpenAIProvider(
         model=settings.OPENAI_MODEL,
         api_key=settings.OPENAI_API_KEY.get_secret_value(),
+        max_retries=settings.OPENAI_MAX_RETRIES,
     )
 
     return LLMAnswerGenerator(

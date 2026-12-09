@@ -212,3 +212,90 @@ def test_openai_provider_rejects_invalid_request():
 
     with pytest.raises(TypeError, match="LLMRequest"):
         provider.generate("not a request")
+
+
+
+
+
+def test_openai_provider_logs_success_metadata(caplog):
+    client, _ = make_client()
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    request = make_request()
+
+    with caplog.at_level(
+        "INFO",
+        logger="app.services.openai_provider",
+    ):
+        provider.generate(request)
+
+    assert "llm_request_completed" in caplog.text
+
+    record = next(
+        record
+        for record in caplog.records
+        if record.message == "llm_request_completed"
+    )
+
+    assert record.provider == "openai"
+    assert record.model == "test-model"
+    assert record.status == "success"
+    assert record.latency_ms >= 0
+    assert record.input_tokens == 100
+    assert record.output_tokens == 25
+    assert record.request_id
+
+    # Sensitive request data must never appear in logs.
+    assert request.system_message not in caplog.text
+    assert request.user_message not in caplog.text
+    assert "JWT authentication uses signed tokens" not in caplog.text
+
+
+def test_openai_provider_logs_api_failure_without_exception_details(
+    caplog,
+):
+    client, configured_client = make_client()
+
+    configured_client.responses.create.side_effect = (
+        openai.APIConnectionError(
+            request=MagicMock(),
+        )
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    request = make_request()
+
+    with caplog.at_level(
+        "WARNING",
+        logger="app.services.openai_provider",
+    ):
+        with pytest.raises(
+            LLMProviderError,
+            match="OpenAI request failed",
+        ):
+            provider.generate(request)
+
+    assert "llm_request_failed" in caplog.text
+
+    record = next(
+        record
+        for record in caplog.records
+        if record.message == "llm_request_failed"
+    )
+
+    assert record.provider == "openai"
+    assert record.model == "test-model"
+    assert record.status == "failure"
+    assert record.latency_ms >= 0
+    assert record.error_type == "APIConnectionError"
+    assert record.request_id
+
+    assert request.system_message not in caplog.text
+    assert request.user_message not in caplog.text

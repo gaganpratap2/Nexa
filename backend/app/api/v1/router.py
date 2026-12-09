@@ -1,6 +1,7 @@
 
 from fastapi import APIRouter
 from app.api.v1.auth import router as auth_router
+from app.api.v1.ask import router as ask_router
 from app.api.v1.organization_access import (
     router as organization_access_router,
 )
@@ -21,3 +22,4 @@ router.include_router(auth_router)
 router.include_router(organization_access_router)
 router.include_router(documents_router)
 router.include_router(search_router)
+router.include_router(ask_router)

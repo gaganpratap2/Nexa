@@ -17,6 +17,11 @@ from app.services.rag_service import retrieve_context
 
 AnswerGenerator = Callable[[str, str], str]
 
+INSUFFICIENT_EVIDENCE_ANSWER = (
+    "The available organization documents do not contain "
+    "enough information to answer this question."
+)
+
 
 @dataclass(frozen=True)
 class RAGResponse:
@@ -48,8 +53,12 @@ def run_rag_pipeline(
 
     It must return the generated answer as a string.
 
-    This service validates citation IDs but does not independently
-    verify whether a cited source semantically supports a claim.
+    When no usable evidence is available, the pipeline returns
+    a deterministic insufficient-evidence response without
+    invoking the LLM provider.
+
+    Citation validation checks source IDs but does not
+    independently verify semantic support for each claim.
     """
 
     if not callable(answer_generator):
@@ -65,6 +74,26 @@ def run_rag_pipeline(
         embedding_service=embedding_service,
     )
 
+    # No usable sources means there is no evidence to give
+    # the LLM. Avoid unnecessary generation and unsupported answers.
+    if not retrieved.sources:
+        answer = INSUFFICIENT_EVIDENCE_ANSWER
+
+        citation_validation = validate_citations(
+            answer=answer,
+            sources=[],
+        )
+
+        return RAGResponse(
+            query=retrieved.query,
+            answer=answer,
+            sources=retrieved.sources,
+            retrieved_chunks=retrieved.retrieved_chunks,
+            included_chunks=retrieved.included_chunks,
+            skipped_chunks=retrieved.skipped_chunks,
+            citation_validation=citation_validation,
+        )
+
     prompt = build_rag_prompt(
         query=retrieved.query,
         context=retrieved.context,
@@ -77,7 +106,9 @@ def run_rag_pipeline(
     )
 
     if not isinstance(answer, str) or not answer.strip():
-        raise ValueError("Answer generator must return a non-empty string.")
+        raise ValueError(
+            "Answer generator must return a non-empty string."
+        )
 
     answer = answer.strip()
 

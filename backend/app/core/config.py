@@ -1,7 +1,8 @@
-from pydantic import SecretStr
+
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,7 +18,7 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
 
     JWT_SECRET_KEY: str
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15   
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     DOCUMENT_PROCESSING_TIMEOUT_SECONDS: int = 900
@@ -33,11 +34,12 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
 
-    EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
+    EMBEDDING_MODEL_NAME: str = (
+        "sentence-transformers/all-MiniLM-L6-v2"
+    )
     EMBEDDING_DIMENSION: int = 384
 
-
-        # LLM configuration
+    # LLM configuration
     LLM_PROVIDER: str = "openai"
     OPENAI_API_KEY: SecretStr | None = None
     OPENAI_MODEL: str | None = None
@@ -45,6 +47,7 @@ class Settings(BaseSettings):
     LLM_MAX_OUTPUT_TOKENS: int = 1024
     LLM_TEMPERATURE: float = 0.2
     LLM_TIMEOUT_SECONDS: float = 60.0
+    OPENAI_MAX_RETRIES: int = 2
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_ENV_FILE,

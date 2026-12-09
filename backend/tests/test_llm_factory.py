@@ -29,6 +29,7 @@ def make_settings(**overrides):
         "LLM_MAX_OUTPUT_TOKENS": 700,
         "LLM_TEMPERATURE": 0.2,
         "LLM_TIMEOUT_SECONDS": 45.0,
+        "OPENAI_MAX_RETRIES": 2,
     }
     values.update(overrides)
 
@@ -56,6 +57,7 @@ def test_factory_creates_answer_generator(monkeypatch):
     provider_constructor.assert_called_once_with(
         model="test-model",
         api_key="test-key",
+        max_retries=2,
     )
 
     assert generator.provider is fake_provider
@@ -94,3 +96,28 @@ def test_factory_requires_api_key():
 
     with pytest.raises(ValueError, match="OPENAI_API_KEY"):
         llm_factory.create_answer_generator(settings)
+
+
+
+def test_factory_passes_custom_retry_count(monkeypatch):
+    fake_provider = FakeProvider()
+
+    provider_constructor = MagicMock(
+        return_value=fake_provider
+    )
+
+    monkeypatch.setattr(
+        llm_factory,
+        "OpenAIProvider",
+        provider_constructor,
+    )
+
+    settings = make_settings(OPENAI_MAX_RETRIES=4)
+
+    llm_factory.create_answer_generator(settings)
+
+    provider_constructor.assert_called_once_with(
+        model="test-model",
+        api_key="test-key",
+        max_retries=4,
+    )

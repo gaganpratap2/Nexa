@@ -1,10 +1,16 @@
 
+import logging
 import os
+import time
+from uuid import uuid4
 
 import openai
 from openai import OpenAI
 
 from app.services.llm_provider import LLMRequest, LLMResponse
+
+
+logger = logging.getLogger(__name__)
 
 
 class LLMProviderError(RuntimeError):
@@ -53,9 +59,46 @@ class OpenAIProvider:
                 max_retries=max_retries,
             )
 
+    def _log_request(
+        self,
+        *,
+        request_id: str,
+        status: str,
+        started_at: float,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        latency_ms = round(
+            (time.perf_counter() - started_at) * 1000,
+            2,
+        )
+
+        log_data = {
+            "extra": {
+                "event": "llm_request",
+                "request_id": request_id,
+                "provider": "openai",
+                "model": self.model,
+                "latency_ms": latency_ms,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "status": status,
+                "error_type": error_type,
+            }
+        }
+
+        if status == "success":
+            logger.info("llm_request_completed", **log_data)
+        else:
+            logger.warning("llm_request_failed", **log_data)
+
     def generate(self, request: LLMRequest) -> LLMResponse:
         if not isinstance(request, LLMRequest):
             raise TypeError("request must be an LLMRequest.")
+
+        request_id = uuid4().hex
+        started_at = time.perf_counter()
 
         try:
             response = self.client.with_options(
@@ -71,6 +114,12 @@ class OpenAIProvider:
             content = response.output_text
 
             if not isinstance(content, str) or not content.strip():
+                self._log_request(
+                    request_id=request_id,
+                    status="failure",
+                    started_at=started_at,
+                    error_type="EmptyResponse",
+                )
                 raise LLMProviderError(
                     "OpenAI returned an empty text response."
                 )
@@ -84,7 +133,7 @@ class OpenAIProvider:
                 usage.output_tokens if usage is not None else None
             )
 
-            return LLMResponse(
+            result = LLMResponse(
                 content=content,
                 provider="openai",
                 model=getattr(response, "model", None) or self.model,
@@ -93,8 +142,37 @@ class OpenAIProvider:
                 finish_reason=getattr(response, "status", None),
             )
 
+            self._log_request(
+                request_id=request_id,
+                status="success",
+                started_at=started_at,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
+
+            return result
+
+        except LLMProviderError:
+            raise
+
         except openai.APIError as exc:
+            self._log_request(
+                request_id=request_id,
+                status="failure",
+                started_at=started_at,
+                error_type=type(exc).__name__,
+            )
+
             raise LLMProviderError(
                 "OpenAI request failed. Check provider configuration, "
                 "network connectivity, quota, and request limits."
             ) from exc
+
+        except Exception as exc:
+            self._log_request(
+                request_id=request_id,
+                status="failure",
+                started_at=started_at,
+                error_type=type(exc).__name__,
+            )
+            raise

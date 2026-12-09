@@ -1,3 +1,4 @@
+
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -5,12 +6,18 @@ from fastapi import FastAPI, HTTPException
 from app.api.v1.router import router
 from app.core.config import get_settings
 from app.core.database import check_database_connection
+from app.core.logging_config import configure_logging
+
+
+configure_logging()
 
 settings = get_settings()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     yield
+
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -24,19 +31,22 @@ app.include_router(
     prefix=settings.API_V1_PREFIX,
 )
 
+
 @app.get("/")
 def root():
-    return{
+    return {
         "application": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "message": "Nexa API is running",
     }
+
 
 @app.get("/health")
 def health():
     return {
         "status": "healthy",
     }
+
 
 @app.get("/health/database")
 def database_health():

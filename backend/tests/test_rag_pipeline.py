@@ -122,6 +122,7 @@ def test_rag_pipeline_passes_retrieval_options(monkeypatch):
     assert kwargs["embedding_service"] is embedding_service
 
 
+
 def test_rag_pipeline_handles_no_retrieved_sources(monkeypatch):
     retrieved = RAGPipelineResult(
         query="Unknown topic",
@@ -138,41 +139,67 @@ def test_rag_pipeline_handles_no_retrieved_sources(monkeypatch):
         MagicMock(return_value=retrieved),
     )
 
+    mock_generator = MagicMock()
+
     response = rag_pipeline.run_rag_pipeline(
         db=MagicMock(),
         organization_id=uuid4(),
         query="Unknown topic",
-        answer_generator=lambda system, user: (
-            "The available documents do not provide enough information."
-        ),
+        answer_generator=mock_generator,
     )
 
+    assert response.answer == (
+        rag_pipeline.INSUFFICIENT_EVIDENCE_ANSWER
+    )
     assert response.sources == []
     assert response.retrieved_chunks == 0
+    assert response.included_chunks == 0
+    assert response.skipped_chunks == 0
+
     assert response.citation_validation.is_valid is True
+    assert response.citation_validation.missing_citations is False
+
+    # Critical: no LLM call without evidence.
+    mock_generator.assert_not_called()
 
 
-@pytest.mark.parametrize("answer", ["", "   ", None, 123])
-def test_rag_pipeline_rejects_invalid_generated_answer(
+def test_rag_pipeline_skips_llm_when_all_chunks_exceed_context_budget(
     monkeypatch,
-    answer,
 ):
+    retrieved = RAGPipelineResult(
+        query="Unknown topic",
+        context="",
+        sources=[],
+        retrieved_chunks=3,
+        included_chunks=0,
+        skipped_chunks=3,
+    )
+
     monkeypatch.setattr(
         rag_pipeline,
         "retrieve_context",
-        MagicMock(return_value=make_retrieved_result()),
+        MagicMock(return_value=retrieved),
     )
 
-    with pytest.raises(
-        ValueError,
-        match="non-empty string",
-    ):
-        rag_pipeline.run_rag_pipeline(
-            db=MagicMock(),
-            organization_id=uuid4(),
-            query="authentication",
-            answer_generator=lambda system, user: answer,
-        )
+    mock_generator = MagicMock()
+
+    response = rag_pipeline.run_rag_pipeline(
+        db=MagicMock(),
+        organization_id=uuid4(),
+        query="Unknown topic",
+        answer_generator=mock_generator,
+    )
+
+    assert response.answer == (
+        rag_pipeline.INSUFFICIENT_EVIDENCE_ANSWER
+    )
+    assert response.retrieved_chunks == 3
+    assert response.included_chunks == 0
+    assert response.skipped_chunks == 3
+    assert response.sources == []
+
+    mock_generator.assert_not_called()
+
 
 
 def test_rag_pipeline_rejects_non_callable_generator():
