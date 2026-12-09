@@ -14,6 +14,8 @@ from app.schemas.ask import (
     CitationValidationResponse,
 )
 from app.services.llm_factory import create_answer_generator
+from app.services.llm_provider import LLMUsageEvent
+from app.services.llm_usage_service import record_llm_usage
 from app.services.openai_provider import LLMProviderError
 from app.services.rag_pipeline import run_rag_pipeline
 
@@ -36,11 +38,32 @@ def ask_organization_documents(
     """
     Answer a question using documents belonging to the
     authenticated user's organization.
+
+    LLM usage is recorded independently from the RAG database session.
     """
+
+    # Defense in depth: never allow a path organization to differ
+    # from the authenticated organization membership.
+    if organization_id != membership.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this organization.",
+        )
+
+    # Create a request-scoped callback. It captures only the
+    # authenticated organization and user identifiers.
+    def usage_callback(event: LLMUsageEvent) -> None:
+        record_llm_usage(
+            event=event,
+            organization_id=membership.organization_id,
+            user_id=membership.user_id,
+        )
 
     # Build the configured LLM provider.
     try:
-        answer_generator = create_answer_generator()
+        answer_generator = create_answer_generator(
+            usage_callback=usage_callback,
+        )
 
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(

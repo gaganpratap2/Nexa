@@ -1,17 +1,18 @@
 
+from typing import Callable
+
 from app.core.config import Settings, get_settings
-from app.services.llm_provider import LLMAnswerGenerator
+from app.services.llm_provider import (
+    LLMAnswerGenerator,
+    LLMUsageEvent,
+)
 from app.services.openai_provider import OpenAIProvider
 
 
 def create_answer_generator(
     settings: Settings | None = None,
+    usage_callback: Callable[[LLMUsageEvent], None] | None = None,
 ) -> LLMAnswerGenerator:
-    """
-    Build the configured LLM provider and adapt it
-    to the callable interface required by the RAG pipeline.
-    """
-
     settings = settings or get_settings()
 
     provider_name = settings.LLM_PROVIDER.strip().lower()
@@ -21,11 +22,11 @@ def create_answer_generator(
             f"Unsupported LLM provider: {provider_name}"
         )
 
-    if not settings.OPENAI_MODEL or not settings.OPENAI_MODEL.strip():
-        raise ValueError("OPENAI_MODEL must be configured.")
+    if not settings.OPENAI_MODEL:
+        raise ValueError("OPENAI_MODEL is not configured.")
 
-    if settings.OPENAI_API_KEY is None:
-        raise ValueError("OPENAI_API_KEY must be configured.")
+    if not settings.OPENAI_API_KEY:
+        raise ValueError("OPENAI_API_KEY is not configured.")
 
     provider = OpenAIProvider(
         model=settings.OPENAI_MODEL,
@@ -38,4 +39,5 @@ def create_answer_generator(
         max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS,
         temperature=settings.LLM_TEMPERATURE,
         timeout_seconds=settings.LLM_TIMEOUT_SECONDS,
+        usage_callback=usage_callback,
     )

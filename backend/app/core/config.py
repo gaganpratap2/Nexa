@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = 60.0
     OPENAI_MAX_RETRIES: int = 2
 
+
+    # LLM pricing configuration
+    LLM_PRICING_JSON: str = "{}"
+    LLM_PRICING_VERSION: str = "unconfigured"
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_ENV_FILE,
         env_file_encoding="utf-8",

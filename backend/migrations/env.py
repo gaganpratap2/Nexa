@@ -1,20 +1,22 @@
 
+import os
 import sys
 from pathlib import Path
-    
-# Add backend directory to Python import path FIRST
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(BACKEND_DIR))
 
 from logging.config import fileConfig
+
 from alembic import context
 from sqlalchemy import create_engine, pool
+from sqlalchemy.engine import make_url
+
+# Add backend directory to Python import path
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND_DIR))
 
 from app.core.config import get_settings
 from app.core.database import Base
 import app.models  # noqa: F401
 
-# Alembic configuration
 config = context.config
 
 if config.config_file_name is not None:
@@ -22,13 +24,34 @@ if config.config_file_name is not None:
 
 settings = get_settings()
 
-# SQLAlchemy metadata
+# Select database based on Alembic environment argument
+x_args = context.get_x_argument(as_dictionary=True)
+environment = x_args.get("environment", "development")
+
+if environment == "test":
+    database_url = os.getenv("NEXA_TEST_DATABASE_URL")
+
+    if not database_url:
+        raise RuntimeError(
+            "NEXA_TEST_DATABASE_URL is not configured."
+        )
+
+    # Safety check: never run test migrations against another database.
+    database_name = make_url(database_url).database
+
+    if database_name != "nexa_test_db":
+        raise RuntimeError(
+            f"Refusing test migration against database: {database_name}"
+        )
+else:
+    database_url = settings.DATABASE_URL
+
 target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=settings.DATABASE_URL,
+        url=database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -41,7 +64,7 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     connectable = create_engine(
-        settings.DATABASE_URL,
+        database_url,
         poolclass=pool.NullPool,
     )
 

@@ -299,3 +299,45 @@ def test_openai_provider_logs_api_failure_without_exception_details(
 
     assert request.system_message not in caplog.text
     assert request.user_message not in caplog.text
+
+
+
+
+def test_openai_provider_returns_request_metadata():
+    client, _ = make_client()
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    response = provider.generate(make_request())
+
+    assert response.request_id
+    assert isinstance(response.request_id, str)
+    assert response.latency_ms is not None
+    assert response.latency_ms >= 0
+
+
+def test_openai_provider_error_contains_request_metadata():
+    client, configured_client = make_client()
+
+    configured_client.responses.create.side_effect = (
+        openai.APIConnectionError(request=MagicMock())
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    with pytest.raises(LLMProviderError) as exc_info:
+        provider.generate(make_request())
+
+    error = exc_info.value
+
+    assert error.request_id
+    assert error.provider == "openai"
+    assert error.model == "test-model"
+    assert error.latency_ms is not None
+    assert error.latency_ms >= 0

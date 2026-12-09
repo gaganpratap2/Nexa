@@ -14,7 +14,22 @@ logger = logging.getLogger(__name__)
 
 
 class LLMProviderError(RuntimeError):
-    """Safe application-level error for LLM provider failures."""
+    """Safe application-level error with request metadata."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        request_id: str | None = None,
+        provider: str = "openai",
+        model: str | None = None,
+        latency_ms: int | None = None,
+    ):
+        super().__init__(message)
+        self.request_id = request_id
+        self.provider = provider
+        self.model = model
+        self.latency_ms = latency_ms
 
 
 class OpenAIProvider:
@@ -93,12 +108,19 @@ class OpenAIProvider:
         else:
             logger.warning("llm_request_failed", **log_data)
 
+    
     def generate(self, request: LLMRequest) -> LLMResponse:
         if not isinstance(request, LLMRequest):
             raise TypeError("request must be an LLMRequest.")
 
         request_id = uuid4().hex
         started_at = time.perf_counter()
+
+        def get_latency_ms() -> int:
+            return max(
+                0,
+                round((time.perf_counter() - started_at) * 1000),
+            )
 
         try:
             response = self.client.with_options(
@@ -114,14 +136,20 @@ class OpenAIProvider:
             content = response.output_text
 
             if not isinstance(content, str) or not content.strip():
+                latency_ms = get_latency_ms()
+
                 self._log_request(
                     request_id=request_id,
                     status="failure",
                     started_at=started_at,
                     error_type="EmptyResponse",
                 )
+
                 raise LLMProviderError(
-                    "OpenAI returned an empty text response."
+                    "OpenAI returned an empty text response.",
+                    request_id=request_id,
+                    model=self.model,
+                    latency_ms=latency_ms,
                 )
 
             usage = response.usage
@@ -133,6 +161,8 @@ class OpenAIProvider:
                 usage.output_tokens if usage is not None else None
             )
 
+            latency_ms = get_latency_ms()
+
             result = LLMResponse(
                 content=content,
                 provider="openai",
@@ -140,6 +170,8 @@ class OpenAIProvider:
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 finish_reason=getattr(response, "status", None),
+                request_id=request_id,
+                latency_ms=latency_ms,
             )
 
             self._log_request(
@@ -156,6 +188,8 @@ class OpenAIProvider:
             raise
 
         except openai.APIError as exc:
+            latency_ms = get_latency_ms()
+
             self._log_request(
                 request_id=request_id,
                 status="failure",
@@ -165,7 +199,10 @@ class OpenAIProvider:
 
             raise LLMProviderError(
                 "OpenAI request failed. Check provider configuration, "
-                "network connectivity, quota, and request limits."
+                "network connectivity, quota, and request limits.",
+                request_id=request_id,
+                model=self.model,
+                latency_ms=latency_ms,
             ) from exc
 
         except Exception as exc:
@@ -176,3 +213,4 @@ class OpenAIProvider:
                 error_type=type(exc).__name__,
             )
             raise
+
