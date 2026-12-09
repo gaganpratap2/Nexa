@@ -1,4 +1,4 @@
-
+from pydantic import SecretStr
 from functools import lru_cache
 from pathlib import Path
 
@@ -35,6 +35,16 @@ class Settings(BaseSettings):
 
     EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
     EMBEDDING_DIMENSION: int = 384
+
+
+        # LLM configuration
+    LLM_PROVIDER: str = "openai"
+    OPENAI_API_KEY: SecretStr | None = None
+    OPENAI_MODEL: str | None = None
+
+    LLM_MAX_OUTPUT_TOKENS: int = 1024
+    LLM_TEMPERATURE: float = 0.2
+    LLM_TIMEOUT_SECONDS: float = 60.0
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_ENV_FILE,

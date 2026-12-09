@@ -1,0 +1,214 @@
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import openai
+import pytest
+
+from app.services.llm_provider import LLMRequest, LLMResponse
+from app.services.openai_provider import (
+    LLMProviderError,
+    OpenAIProvider,
+)
+
+
+def make_request():
+    return LLMRequest(
+        system_message="You are NEXA.",
+        user_message="Explain JWT authentication.",
+        max_output_tokens=500,
+        temperature=0.2,
+        timeout_seconds=30,
+    )
+
+
+def make_sdk_response(
+    content="JWT authentication uses signed tokens [S1].",
+    model="test-model",
+    input_tokens=100,
+    output_tokens=25,
+    status="completed",
+):
+    return SimpleNamespace(
+        output_text=content,
+        model=model,
+        usage=SimpleNamespace(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        ),
+        status=status,
+    )
+
+
+def make_client(response=None):
+    client = MagicMock()
+    configured_client = MagicMock()
+
+    client.with_options.return_value = configured_client
+    configured_client.responses.create.return_value = (
+        response or make_sdk_response()
+    )
+
+    return client, configured_client
+
+
+def test_openai_provider_generates_response():
+    client, configured_client = make_client()
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    response = provider.generate(make_request())
+
+    assert isinstance(response, LLMResponse)
+    assert response.content == "JWT authentication uses signed tokens [S1]."
+    assert response.provider == "openai"
+    assert response.model == "test-model"
+    assert response.input_tokens == 100
+    assert response.output_tokens == 25
+    assert response.finish_reason == "completed"
+
+    configured_client.responses.create.assert_called_once()
+
+
+def test_openai_provider_passes_request_parameters():
+    client, configured_client = make_client()
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    request = make_request()
+    provider.generate(request)
+
+    client.with_options.assert_called_once_with(timeout=30)
+
+    kwargs = configured_client.responses.create.call_args.kwargs
+
+    assert kwargs["model"] == "test-model"
+    assert kwargs["instructions"] == request.system_message
+    assert kwargs["input"] == request.user_message
+    assert kwargs["max_output_tokens"] == 500
+    assert kwargs["temperature"] == 0.2
+
+
+def test_openai_provider_uses_configured_model():
+    client, _ = make_client()
+    provider = OpenAIProvider(
+        model="custom-model",
+        client=client,
+    )
+
+    assert provider.model == "custom-model"
+
+
+def test_openai_provider_reads_model_from_environment(
+    monkeypatch,
+):
+    monkeypatch.setenv("OPENAI_MODEL", "environment-model")
+    client, _ = make_client()
+
+    provider = OpenAIProvider(client=client)
+
+    assert provider.model == "environment-model"
+
+
+def test_openai_provider_requires_model(
+    monkeypatch,
+):
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+
+    with pytest.raises(ValueError, match="OPENAI_MODEL"):
+        OpenAIProvider(client=MagicMock())
+
+
+def test_openai_provider_requires_api_key(
+    monkeypatch,
+):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        OpenAIProvider(model="test-model")
+
+
+def test_openai_provider_rejects_invalid_retry_count():
+    with pytest.raises(ValueError, match="max_retries"):
+        OpenAIProvider(
+            model="test-model",
+            client=MagicMock(),
+            max_retries=-1,
+        )
+
+
+@pytest.mark.parametrize("retry_count", [True, 1.5, "2"])
+def test_openai_provider_rejects_non_integer_retry_count(
+    retry_count,
+):
+    with pytest.raises(ValueError, match="max_retries"):
+        OpenAIProvider(
+            model="test-model",
+            client=MagicMock(),
+            max_retries=retry_count,
+        )
+
+
+def test_openai_provider_handles_missing_usage():
+    client, configured_client = make_client(
+        response=SimpleNamespace(
+            output_text="JWT authentication [S1].",
+            model="test-model",
+            usage=None,
+            status="completed",
+        )
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    response = provider.generate(make_request())
+
+    assert response.input_tokens is None
+    assert response.output_tokens is None
+
+
+def test_openai_provider_rejects_empty_response():
+    client, configured_client = make_client(
+        response=make_sdk_response(content="   ")
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    with pytest.raises(LLMProviderError, match="empty text response"):
+        provider.generate(make_request())
+
+
+def test_openai_provider_wraps_api_errors():
+    client, configured_client = make_client()
+
+    configured_client.responses.create.side_effect = (
+        openai.APIConnectionError(request=MagicMock())
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    with pytest.raises(LLMProviderError, match="OpenAI request failed"):
+        provider.generate(make_request())
+
+
+def test_openai_provider_rejects_invalid_request():
+    provider = OpenAIProvider(
+        model="test-model",
+        client=MagicMock(),
+    )
+
+    with pytest.raises(TypeError, match="LLMRequest"):
+        provider.generate("not a request")

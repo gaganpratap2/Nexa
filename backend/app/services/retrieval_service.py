@@ -71,6 +71,7 @@ def semantic_search(
         )
 
     distance = DocumentChunk.embedding.cosine_distance(query_vector)
+    # Smaller distance means greater similarity.
 
     search_query = (
         db.query(
