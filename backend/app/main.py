@@ -7,6 +7,7 @@ from app.api.v1.router import router
 from app.core.config import get_settings
 from app.core.database import check_database_connection
 from app.core.logging_config import configure_logging
+from app.core.request_middleware import RequestCorrelationMiddleware
 
 
 configure_logging()
@@ -25,6 +26,7 @@ app = FastAPI(
     description="Autonomous Unified Reasoning and Analytics Platform",
     lifespan=lifespan,
 )
+app.add_middleware(RequestCorrelationMiddleware)
 
 app.include_router(
     router,
