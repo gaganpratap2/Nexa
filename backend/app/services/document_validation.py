@@ -45,7 +45,6 @@ def validate_document(
 ) -> str:
     """
     Validate a document's extension, MIME type, and actual contents.
-
     Returns the canonical MIME type for the validated file.
     """
 
