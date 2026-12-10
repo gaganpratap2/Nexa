@@ -259,3 +259,135 @@ def get_daily_usage(
         "end_date": end_date,
         "days": days,
     }
+
+
+
+
+
+def get_usage_breakdown(
+    db: Session,
+    organization_id: UUID,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> dict:
+    """
+    Aggregate usage by provider and model for one organization.
+    Date filters are inclusive and interpreted in UTC.
+    """
+
+    if start_date and end_date and start_date > end_date:
+        raise ValueError("start_date cannot be after end_date")
+
+    query = db.query(
+        LLMUsageRecord.provider.label("provider"),
+        LLMUsageRecord.model.label("model"),
+        func.count(LLMUsageRecord.id).label("total_requests"),
+        func.count(
+            case(
+                (LLMUsageRecord.status == "succeeded", 1),
+                else_=None,
+            )
+        ).label("successful_requests"),
+        func.count(
+            case(
+                (LLMUsageRecord.status == "failed", 1),
+                else_=None,
+            )
+        ).label("failed_requests"),
+        func.coalesce(
+            func.sum(LLMUsageRecord.input_tokens), 0
+        ).label("total_input_tokens"),
+        func.coalesce(
+            func.sum(LLMUsageRecord.output_tokens), 0
+        ).label("total_output_tokens"),
+        func.count(
+            case(
+                (
+                    (LLMUsageRecord.status == "succeeded")
+                    & LLMUsageRecord.estimated_cost_usd.is_not(None),
+                    1,
+                ),
+                else_=None,
+            )
+        ).label("priced_requests"),
+        func.count(
+            case(
+                (
+                    (LLMUsageRecord.status == "succeeded")
+                    & LLMUsageRecord.estimated_cost_usd.is_(None),
+                    1,
+                ),
+                else_=None,
+            )
+        ).label("unpriced_requests"),
+        func.sum(
+            LLMUsageRecord.estimated_cost_usd
+        ).label("estimated_cost_usd"),
+    ).filter(
+        LLMUsageRecord.organization_id == organization_id
+    )
+
+    if start_date is not None:
+        start_datetime = datetime.combine(
+            start_date,
+            time.min,
+            tzinfo=timezone.utc,
+        )
+        query = query.filter(
+            LLMUsageRecord.created_at >= start_datetime
+        )
+
+    if end_date is not None:
+        end_datetime = datetime.combine(
+            end_date + timedelta(days=1),
+            time.min,
+            tzinfo=timezone.utc,
+        )
+        query = query.filter(
+            LLMUsageRecord.created_at < end_datetime
+        )
+
+    rows = (
+        query
+        .group_by(
+            LLMUsageRecord.provider,
+            LLMUsageRecord.model,
+        )
+        .order_by(
+            LLMUsageRecord.provider.asc(),
+            LLMUsageRecord.model.asc(),
+        )
+        .all()
+    )
+
+    groups = []
+
+    for row in rows:
+        estimated_cost = (
+            Decimal(row.estimated_cost_usd)
+            if row.priced_requests > 0
+            else None
+        )
+
+        groups.append(
+            {
+                "provider": row.provider,
+                "model": row.model,
+                "total_requests": row.total_requests,
+                "successful_requests": row.successful_requests,
+                "failed_requests": row.failed_requests,
+                "total_input_tokens": row.total_input_tokens,
+                "total_output_tokens": row.total_output_tokens,
+                "priced_requests": row.priced_requests,
+                "unpriced_requests": row.unpriced_requests,
+                "estimated_cost_usd": estimated_cost,
+                "currency": "USD",
+            }
+        )
+
+    return {
+        "organization_id": str(organization_id),
+        "start_date": start_date,
+        "end_date": end_date,
+        "groups": groups,
+    }
