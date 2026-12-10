@@ -10,6 +10,71 @@ from app.models.llm_usage_record import LLMUsageRecord
 from sqlalchemy import Date, cast
 
 
+
+def _apply_usage_date_filters(
+    query,
+    start_date: date | None,
+    end_date: date | None,
+):
+    """Apply inclusive UTC calendar-date filters."""
+
+    if start_date is not None and end_date is not None:
+        if start_date > end_date:
+            raise ValueError(
+                "start_date must not be after end_date."
+            )
+
+    if start_date is not None:
+        start_datetime = datetime.combine(
+            start_date,
+            time.min,
+            tzinfo=timezone.utc,
+        )
+        query = query.filter(
+            LLMUsageRecord.created_at >= start_datetime
+        )
+
+    if end_date is not None:
+        if end_date == date.max:
+            end_datetime = datetime.max.replace(
+                tzinfo=timezone.utc
+            )
+            query = query.filter(
+                LLMUsageRecord.created_at <= end_datetime
+            )
+        else:
+            end_datetime = datetime.combine(
+                end_date + timedelta(days=1),
+                time.min,
+                tzinfo=timezone.utc,
+            )
+            query = query.filter(
+                LLMUsageRecord.created_at < end_datetime
+            )
+
+    return query
+
+
+
+
+def _successful_cost_sum():
+    """Sum costs only for successfully completed, priced requests."""
+
+    return func.sum(
+        case(
+            (
+                (LLMUsageRecord.status == "succeeded")
+                & LLMUsageRecord.estimated_cost_usd.is_not(None),
+                LLMUsageRecord.estimated_cost_usd,
+            ),
+            else_=None,
+        )
+    ).label("estimated_cost_usd")
+
+
+
+
+
 def get_usage_summary(
     db: Session,
     organization_id: UUID,
@@ -75,35 +140,16 @@ def get_usage_summary(
             )
         ).label("unpriced_requests"),
 
-        func.sum(
-            LLMUsageRecord.estimated_cost_usd
-        ).label("estimated_cost_usd"),
+        _successful_cost_sum(),
     ).filter(
         LLMUsageRecord.organization_id == organization_id
     )
 
-    if start_date is not None:
-        start_datetime = datetime.combine(
-            start_date,
-            time.min,
-            tzinfo=timezone.utc,
-        )
-
-        query = query.filter(
-            LLMUsageRecord.created_at >= start_datetime
-        )
-
-    if end_date is not None:
-        # Exclusive upper bound includes the entire end date.
-        end_datetime = datetime.combine(
-            end_date + timedelta(days=1),
-            time.min,
-            tzinfo=timezone.utc,
-        )
-
-        query = query.filter(
-            LLMUsageRecord.created_at < end_datetime
-        )
+    query = _apply_usage_date_filters(
+        query,
+        start_date,
+        end_date,
+    )
 
     row = query.one()
 
@@ -195,32 +241,16 @@ def get_daily_usage(
                 else_=None,
             )
         ).label("unpriced_requests"),
-        func.sum(
-            LLMUsageRecord.estimated_cost_usd
-        ).label("estimated_cost_usd"),
+        _successful_cost_sum(),
     ).filter(
         LLMUsageRecord.organization_id == organization_id
     )
 
-    if start_date:
-        start_datetime = datetime.combine(
-            start_date,
-            time.min,
-            tzinfo=timezone.utc,
-        )
-        query = query.filter(
-            LLMUsageRecord.created_at >= start_datetime
-        )
-
-    if end_date:
-        end_datetime = datetime.combine(
-            end_date + timedelta(days=1),
-            time.min,
-            tzinfo=timezone.utc,
-        )
-        query = query.filter(
-            LLMUsageRecord.created_at < end_datetime
-        )
+    query = _apply_usage_date_filters(
+        query,
+        start_date,
+        end_date,
+    )
 
     rows = (
         query
@@ -320,32 +350,16 @@ def get_usage_breakdown(
                 else_=None,
             )
         ).label("unpriced_requests"),
-        func.sum(
-            LLMUsageRecord.estimated_cost_usd
-        ).label("estimated_cost_usd"),
+        _successful_cost_sum(),
     ).filter(
         LLMUsageRecord.organization_id == organization_id
     )
 
-    if start_date is not None:
-        start_datetime = datetime.combine(
-            start_date,
-            time.min,
-            tzinfo=timezone.utc,
-        )
-        query = query.filter(
-            LLMUsageRecord.created_at >= start_datetime
-        )
-
-    if end_date is not None:
-        end_datetime = datetime.combine(
-            end_date + timedelta(days=1),
-            time.min,
-            tzinfo=timezone.utc,
-        )
-        query = query.filter(
-            LLMUsageRecord.created_at < end_datetime
-        )
+    query = _apply_usage_date_filters(
+        query,
+        start_date,
+        end_date,
+    )
 
     rows = (
         query

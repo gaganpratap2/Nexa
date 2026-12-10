@@ -75,6 +75,18 @@ def usage_url(organization_id):
     )
 
 
+def daily_usage_url(organization_id):
+    return (
+        f"/api/v1/organizations/{organization_id}/usage/daily"
+    )
+
+
+def breakdown_usage_url(organization_id):
+    return (
+        f"/api/v1/organizations/{organization_id}/usage/breakdown"
+    )
+
+
 def make_summary(organization_id):
     return {
         "organization_id": str(organization_id),
@@ -369,3 +381,279 @@ def test_empty_usage_summary_returns_zero_counts(
     assert data["total_input_tokens"] == 0
     assert data["total_output_tokens"] == 0
     assert data["estimated_cost_usd"] is None
+
+
+
+
+
+def make_daily_usage(organization_id):
+    return {
+        "organization_id": str(organization_id),
+        "start_date": None,
+        "end_date": None,
+        "days": [
+            {
+                "usage_date": "2026-12-10",
+                "total_requests": 10,
+                "successful_requests": 9,
+                "failed_requests": 1,
+                "total_input_tokens": 10000,
+                "total_output_tokens": 5000,
+                "priced_requests": 8,
+                "unpriced_requests": 1,
+                "estimated_cost_usd": "0.0500000000",
+                "currency": "USD",
+            }
+        ],
+    }
+
+
+def make_usage_breakdown(organization_id):
+    return {
+        "organization_id": str(organization_id),
+        "start_date": None,
+        "end_date": None,
+        "groups": [
+            {
+                "provider": "openai",
+                "model": "test-model",
+                "total_requests": 10,
+                "successful_requests": 9,
+                "failed_requests": 1,
+                "total_input_tokens": 10000,
+                "total_output_tokens": 5000,
+                "priced_requests": 8,
+                "unpriced_requests": 1,
+                "estimated_cost_usd": "0.0500000000",
+                "currency": "USD",
+            }
+        ],
+    }
+
+
+
+
+
+@pytest.mark.parametrize(
+    "role",
+    ["owner", "admin", "analyst", "viewer"],
+)
+def test_all_roles_can_read_daily_usage(
+    usage_api_setup,
+    monkeypatch,
+    role,
+):
+    setup = usage_api_setup
+    setup["role_holder"]["role"] = role
+
+    mock_service = MagicMock(
+        return_value=make_daily_usage(
+            setup["organization_id"]
+        )
+    )
+
+    monkeypatch.setattr(
+        usage_module,
+        "get_daily_usage",
+        mock_service,
+    )
+
+    response = setup["client"].get(
+        daily_usage_url(setup["organization_id"])
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["days"]) == 1
+    assert response.json()["days"][0]["total_requests"] == 10
+
+    mock_service.assert_called_once_with(
+        db=setup["db"],
+        organization_id=setup["membership"].organization_id,
+        start_date=None,
+        end_date=None,
+    )
+
+
+def test_non_member_cannot_read_daily_usage(
+    usage_api_setup,
+    monkeypatch,
+):
+    setup = usage_api_setup
+    setup["role_holder"]["is_member"] = False
+
+    mock_service = MagicMock()
+
+    monkeypatch.setattr(
+        usage_module,
+        "get_daily_usage",
+        mock_service,
+    )
+
+    response = setup["client"].get(
+        daily_usage_url(setup["organization_id"])
+    )
+
+    assert response.status_code == 404
+    mock_service.assert_not_called()
+
+
+def test_cross_organization_daily_usage_is_denied(
+    usage_api_setup,
+    monkeypatch,
+):
+    setup = usage_api_setup
+    mock_service = MagicMock()
+
+    monkeypatch.setattr(
+        usage_module,
+        "get_daily_usage",
+        mock_service,
+    )
+
+    response = setup["client"].get(
+        daily_usage_url(uuid4())
+    )
+
+    assert response.status_code == 403
+    mock_service.assert_not_called()
+
+
+def test_daily_usage_rejects_invalid_date_range(
+    usage_api_setup,
+    monkeypatch,
+):
+    setup = usage_api_setup
+    mock_service = MagicMock()
+
+    monkeypatch.setattr(
+        usage_module,
+        "get_daily_usage",
+        mock_service,
+    )
+
+    response = setup["client"].get(
+        daily_usage_url(setup["organization_id"]),
+        params={
+            "start_date": "2026-12-10",
+            "end_date": "2026-12-01",
+        },
+    )
+
+    assert response.status_code == 422
+    mock_service.assert_not_called()
+
+
+
+
+@pytest.mark.parametrize(
+    "role",
+    ["owner", "admin", "analyst", "viewer"],
+)
+def test_all_roles_can_read_usage_breakdown(
+    usage_api_setup,
+    monkeypatch,
+    role,
+):
+    setup = usage_api_setup
+    setup["role_holder"]["role"] = role
+
+    mock_service = MagicMock(
+        return_value=make_usage_breakdown(
+            setup["organization_id"]
+        )
+    )
+
+    monkeypatch.setattr(
+        usage_module,
+        "get_usage_breakdown",
+        mock_service,
+    )
+
+    response = setup["client"].get(
+        breakdown_usage_url(setup["organization_id"])
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data["groups"]) == 1
+    assert data["groups"][0]["provider"] == "openai"
+    assert data["groups"][0]["model"] == "test-model"
+    assert data["groups"][0]["total_requests"] == 10
+
+    mock_service.assert_called_once_with(
+        db=setup["db"],
+        organization_id=setup["membership"].organization_id,
+        start_date=None,
+        end_date=None,
+    )
+
+
+def test_non_member_cannot_read_usage_breakdown(
+    usage_api_setup,
+    monkeypatch,
+):
+    setup = usage_api_setup
+    setup["role_holder"]["is_member"] = False
+
+    mock_service = MagicMock()
+
+    monkeypatch.setattr(
+        usage_module,
+        "get_usage_breakdown",
+        mock_service,
+    )
+
+    response = setup["client"].get(
+        breakdown_usage_url(setup["organization_id"])
+    )
+
+    assert response.status_code == 404
+    mock_service.assert_not_called()
+
+
+def test_cross_organization_breakdown_is_denied(
+    usage_api_setup,
+    monkeypatch,
+):
+    setup = usage_api_setup
+    mock_service = MagicMock()
+
+    monkeypatch.setattr(
+        usage_module,
+        "get_usage_breakdown",
+        mock_service,
+    )
+
+    response = setup["client"].get(
+        breakdown_usage_url(uuid4())
+    )
+
+    assert response.status_code == 403
+    mock_service.assert_not_called()
+
+
+def test_breakdown_rejects_invalid_date_range(
+    usage_api_setup,
+    monkeypatch,
+):
+    setup = usage_api_setup
+    mock_service = MagicMock()
+
+    monkeypatch.setattr(
+        usage_module,
+        "get_usage_breakdown",
+        mock_service,
+    )
+
+    response = setup["client"].get(
+        breakdown_usage_url(setup["organization_id"]),
+        params={
+            "start_date": "2026-12-10",
+            "end_date": "2026-12-01",
+        },
+    )
+
+    assert response.status_code == 422
+    mock_service.assert_not_called()
