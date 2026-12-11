@@ -1,4 +1,7 @@
+
 from uuid import UUID, uuid4
+
+from opentelemetry import trace
 
 from app.core.request_context import correlation_id_var
 
@@ -6,8 +9,11 @@ from app.core.request_context import correlation_id_var
 class RequestCorrelationMiddleware:
     """
     Assign a correlation ID to each HTTP request.
+
     A valid UUID supplied through X-Request-ID is reused.
-    Invalid or missing values are replaced with a generated UUID. The ID is returned in the response header.
+    Invalid or missing values are replaced with a generated UUID.
+    The ID is returned in the response header and attached to
+    the active OpenTelemetry span.
     """
 
     def __init__(self, app):
@@ -35,6 +41,16 @@ class RequestCorrelationMiddleware:
             correlation_id = uuid4().hex
 
         token = correlation_id_var.set(correlation_id)
+
+        # The FastAPI OpenTelemetry middleware should have
+        # created the server span before this middleware runs.
+        current_span = trace.get_current_span()
+
+        if current_span.is_recording():
+            current_span.set_attribute(
+                "nexa.correlation_id",
+                correlation_id,
+            )
 
         async def send_with_correlation_id(message):
             if message["type"] == "http.response.start":

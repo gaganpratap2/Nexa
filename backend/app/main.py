@@ -5,19 +5,42 @@ from fastapi import FastAPI, HTTPException
 
 from app.api.v1.router import router
 from app.core.config import get_settings
-from app.core.database import check_database_connection
+from app.core.database import check_database_connection , engine
 from app.core.logging_config import configure_logging
 from app.core.request_middleware import RequestCorrelationMiddleware
-
+from prometheus_client import make_asgi_app
+from app.core.metrics_middleware import PrometheusMetricsMiddleware
+from prometheus_fastapi_instrumentator import Instrumentator
+from app.core.tracing import configure_tracing
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.celery import CeleryInstrumentor
+from app.core.celery_app import celery_app
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 
 configure_logging()
 
 settings = get_settings()
 
+tracer_provider = configure_tracing(
+    service_name="nexa-api",
+    service_version=settings.APP_VERSION,
+    environment=settings.ENVIRONMENT,
+)
+
+SQLAlchemyInstrumentor().instrument(
+    engine=engine,
+    tracer_provider=tracer_provider,
+    enable_commenter=False,
+)
+
+CeleryInstrumentor().instrument(
+    tracer_provider=tracer_provider,
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     yield
+    tracer_provider.force_flush()
 
 
 app = FastAPI(
@@ -27,12 +50,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(RequestCorrelationMiddleware)
+app.add_middleware(PrometheusMetricsMiddleware)
+Instrumentator().instrument(app).expose(app)
 
 app.include_router(
     router,
     prefix=settings.API_V1_PREFIX,
 )
 
+app.mount("/metrics", make_asgi_app())
 
 @app.get("/")
 def root():
@@ -68,3 +94,10 @@ def database_health():
                 "database": "unavailable",
             },
         )
+
+
+FastAPIInstrumentor.instrument_app(
+    app,
+    tracer_provider=tracer_provider,
+    excluded_urls=r"/metrics.*",
+)

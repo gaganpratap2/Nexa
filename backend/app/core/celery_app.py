@@ -1,6 +1,13 @@
 
 from celery import Celery
+from celery.signals import worker_init
+
 from app.core.config import get_settings
+from app.core.tracing import configure_tracing
+from opentelemetry.instrumentation.celery import CeleryInstrumentor
+from celery.signals import worker_init, worker_shutdown
+from app.core.database import engine
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 
 settings = get_settings()
 
@@ -41,3 +48,43 @@ celery_app.conf.update(
         },
     },
 )
+
+
+import logging
+
+worker_tracer_provider = None
+
+
+@worker_init.connect(weak=False)
+def initialize_celery_tracing(**kwargs):
+    global worker_tracer_provider
+
+    worker_tracer_provider = configure_tracing(
+        service_name="nexa-worker",
+        service_version=settings.APP_VERSION,
+        environment=settings.ENVIRONMENT,
+    )
+
+    CeleryInstrumentor().instrument(
+        tracer_provider=worker_tracer_provider,
+    )
+
+    SQLAlchemyInstrumentor().instrument(
+        engine=engine,
+        tracer_provider=worker_tracer_provider,
+        enable_commenter=False,
+    )
+
+
+@worker_shutdown.connect(weak=False)
+def shutdown_celery_tracing(sender=None, exitcode=None, **kwargs):
+    if worker_tracer_provider is None:
+        return
+
+    try:
+        worker_tracer_provider.force_flush(timeout_millis=5000)
+        worker_tracer_provider.shutdown()
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "Failed to shut down Celery tracing cleanly."
+        )

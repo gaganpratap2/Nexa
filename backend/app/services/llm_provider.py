@@ -2,7 +2,11 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable , Callable
 
 import logging
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
 
+
+llm_tracer = trace.get_tracer("nexa.llm")
 
 @dataclass(frozen=True)
 class LLMRequest:
@@ -184,6 +188,7 @@ class LLMAnswerGenerator:
                 },
             )
 
+    
     def __call__(self, system_message: str, user_message: str) -> str:
         request = LLMRequest(
             system_message=system_message,
@@ -193,47 +198,95 @@ class LLMAnswerGenerator:
             timeout_seconds=self.timeout_seconds,
         )
 
-        try:
-            response = self.provider.generate(request)
+        with llm_tracer.start_as_current_span(
+            "nexa.llm.generate"
+        ) as span:
+            provider_name = getattr(
+                self.provider, "provider", "unknown"
+            )
+            model_name = getattr(
+                self.provider, "model", "unknown"
+            )
 
-            if not isinstance(response, LLMResponse):
-                raise TypeError(
-                    "LLM provider must return an LLMResponse."
+            span.set_attribute("llm.provider", provider_name)
+            span.set_attribute("llm.model", model_name)
+            span.set_attribute(
+                "llm.max_output_tokens",
+                self.max_output_tokens,
+            )
+
+            try:
+                response = self.provider.generate(request)
+
+                if not isinstance(response, LLMResponse):
+                    raise TypeError(
+                        "LLM provider must return an LLMResponse."
+                    )
+
+            except Exception as exc:
+                span.set_attribute(
+                    "error.type",
+                    type(exc).__name__,
+                )
+                span.set_attribute("llm.status", "failed")
+                span.set_status(Status(StatusCode.ERROR))
+
+                self._notify_usage(
+                    LLMUsageEvent(
+                        request_id=getattr(exc, "request_id", None),
+                        provider=getattr(
+                            exc,
+                            "provider",
+                            provider_name,
+                        ),
+                        model=getattr(
+                            exc,
+                            "model",
+                            model_name,
+                        ),
+                        input_tokens=None,
+                        output_tokens=None,
+                        latency_ms=getattr(
+                            exc,
+                            "latency_ms",
+                            None,
+                        ),
+                        status="failed",
+                        error_type=type(exc).__name__,
+                    )
+                )
+                raise
+
+            span.set_attribute("llm.status", "succeeded")
+
+            if response.input_tokens is not None:
+                span.set_attribute(
+                    "llm.input_tokens",
+                    response.input_tokens,
                 )
 
-        except Exception as exc:
+            if response.output_tokens is not None:
+                span.set_attribute(
+                    "llm.output_tokens",
+                    response.output_tokens,
+                )
+
+            if response.latency_ms is not None:
+                span.set_attribute(
+                    "llm.latency_ms",
+                    response.latency_ms,
+                )
+
             self._notify_usage(
                 LLMUsageEvent(
-                    request_id=getattr(exc, "request_id", None),
-                    provider=getattr(
-                        exc,
-                        "provider",
-                        getattr(self.provider, "provider", "unknown"),
-                    ),
-                    model=getattr(
-                        exc,
-                        "model",
-                        getattr(self.provider, "model", "unknown"),
-                    ),
-                    input_tokens=None,
-                    output_tokens=None,
-                    latency_ms=getattr(exc, "latency_ms", None),
-                    status="failed",
-                    error_type=type(exc).__name__,
+                    request_id=response.request_id,
+                    provider=response.provider,
+                    model=response.model,
+                    input_tokens=response.input_tokens,
+                    output_tokens=response.output_tokens,
+                    latency_ms=response.latency_ms,
+                    status="succeeded",
                 )
             )
-            raise
 
-        self._notify_usage(
-            LLMUsageEvent(
-                request_id=response.request_id,
-                provider=response.provider,
-                model=response.model,
-                input_tokens=response.input_tokens,
-                output_tokens=response.output_tokens,
-                latency_ms=response.latency_ms,
-                status="succeeded",
-            )
-        )
-
-        return response.content
+            return response.content

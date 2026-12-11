@@ -18,6 +18,7 @@ from app.services.llm_provider import LLMUsageEvent
 from app.services.llm_usage_service import record_llm_usage
 from app.services.openai_provider import LLMProviderError
 from app.services.rag_pipeline import run_rag_pipeline
+from app.core.metrics import record_llm_metrics
 
 
 router = APIRouter(tags=["RAG Question Answering"])
@@ -53,11 +54,15 @@ def ask_organization_documents(
     # Create a request-scoped callback. It captures only the
     # authenticated organization and user identifiers.
     def usage_callback(event: LLMUsageEvent) -> None:
+    # Operational metrics are recorded independently.
+        record_llm_metrics(event)
+
+    # Historical usage and cost are persisted separately.
         record_llm_usage(
             event=event,
             organization_id=membership.organization_id,
             user_id=membership.user_id,
-        )
+    )
 
     # Build the configured LLM provider.
     try:
