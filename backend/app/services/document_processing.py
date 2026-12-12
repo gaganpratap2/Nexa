@@ -12,6 +12,11 @@ from app.services.document_chunking import chunk_extracted_pages
 from app.services.embedding_service import EmbeddingService
 from app.models.document_chunk import DocumentChunk
 
+# File extensions are controlled by the client, so an attacker can rename an executable file to report.pdf. Therefore, extension validation cannot establish the actual file format.
+# NEXA should check the MIME type and PDF magic bytes, such as %PDF-, and then attempt to parse the file using a trusted PDF parser. For stronger security, the backend should also use malware scanning, resource limits and isolated processing.
+# File validation reduces risk, but no single validation step guarantees that a file is harmless.
+
+
 
 class DocumentNotFoundError(Exception):
     """Raised when a document does not exist in the requested organization."""

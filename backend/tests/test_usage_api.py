@@ -657,3 +657,5 @@ def test_breakdown_rejects_invalid_date_range(
 
     assert response.status_code == 422
     mock_service.assert_not_called()
+
+

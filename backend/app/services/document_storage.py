@@ -89,6 +89,12 @@ def save_uploaded_file(source: BinaryIO , original_filename : str , storage_dir 
         source.seek(0)
 
 
+# File storage and PostgreSQL are two separate systems, so an ordinary PostgreSQL transaction cannot atomically roll back both operations.
+
+# I would implement a deletion workflow using a deleting state and a background worker. First, the application marks the document as deleting and commits that database change. Then the worker deletes the physical file. After successful deletion, it finalizes the metadata deletion.
+
+# If a step fails, the system retries the operation and uses a reconciliation job to detect inconsistent records. This makes deletion recoverable rather than pretending that filesystem operations participate in PostgreSQL transactions.
+
 def delete_stored_file( 
     storage_dir: Path,
     storage_key: str,

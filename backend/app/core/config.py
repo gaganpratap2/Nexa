@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     LLM_PRICING_JSON: str = "{}"
     LLM_PRICING_VERSION: str = "unconfigured"
 
+
+        # OpenTelemetry configuration
+    OTEL_TRACES_EXPORTER: str = "console"
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = "http://localhost:4317"
+    OTEL_EXPORTER_OTLP_INSECURE: bool = True
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_ENV_FILE,
         env_file_encoding="utf-8",
