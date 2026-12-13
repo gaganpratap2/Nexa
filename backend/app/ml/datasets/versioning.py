@@ -45,7 +45,7 @@ def _calculate_sha256(file_path: Path) -> str:
     digest = hashlib.sha256()
 
     with file_path.open("rb") as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):  #Reads the file in chunks of 1 MB.
             digest.update(chunk)
 
     return digest.hexdigest()
