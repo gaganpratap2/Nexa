@@ -39,6 +39,20 @@ class ModelTrainingResult:
     target_column: str
     model_type: str
 
+    # Independent evaluation data from the held-out test partition.
+    y_true: list[Any]
+    y_pred: list[Any]
+    y_scores: list[float] | None
+    positive_label: Any | None
+
+
+def _to_python_value(value: Any) -> Any:
+    """Convert NumPy scalar values into native Python values."""
+    if hasattr(value, "item"):
+        return value.item()
+
+    return value
+
 
 def train_classifier(
     dataframe: pd.DataFrame,
@@ -89,7 +103,6 @@ def train_classifier(
                 "for a stratified train/test split."
             )
 
-        # Stratification preserves class proportions across both splits.
         X_train, X_test, y_train, y_test = train_test_split(
             X,
             y,
@@ -115,6 +128,41 @@ def train_classifier(
         model_pipeline.fit(X_train, y_train)
 
         predictions = model_pipeline.predict(X_test)
+
+        classifier = model_pipeline.named_steps["classifier"]
+
+        classes = [
+            _to_python_value(value)
+            for value in classifier.classes_
+        ]
+
+        # Binary ROC-AUC uses the probability of the positive class.
+        positive_label = None
+        probability_scores = None
+
+        if len(classes) == 2:
+            positive_label = classes[1]
+
+            probabilities = model_pipeline.predict_proba(X_test)
+
+            positive_class_index = list(classifier.classes_).index(
+                positive_label
+            )
+
+            probability_scores = [
+                float(value)
+                for value in probabilities[:, positive_class_index]
+            ]
+
+        y_true_values = [
+            _to_python_value(value)
+            for value in y_test.tolist()
+        ]
+
+        y_pred_values = [
+            _to_python_value(value)
+            for value in predictions.tolist()
+        ]
 
         metrics = {
             "accuracy": float(
@@ -147,16 +195,9 @@ def train_classifier(
             "confusion_matrix": confusion_matrix(
                 y_test,
                 predictions,
-                labels=model_pipeline.named_steps[
-                    "classifier"
-                ].classes_,
+                labels=classifier.classes_,
             ).tolist(),
-            "classes": [
-                value.item() if hasattr(value, "item") else value
-                for value in model_pipeline.named_steps[
-                    "classifier"
-                ].classes_
-            ],
+            "classes": classes,
         }
 
         return ModelTrainingResult(
@@ -166,11 +207,19 @@ def train_classifier(
             testing_samples=len(X_test),
             target_column=target_column,
             model_type="logistic_regression",
+            y_true=y_true_values,
+            y_pred=y_pred_values,
+            y_scores=probability_scores,
+            positive_label=positive_label,
         )
 
     except ModelTrainingError:
         raise
-    except (FeatureEngineeringError, ValueError, TypeError) as exc:
+    except (
+        FeatureEngineeringError,
+        ValueError,
+        TypeError,
+    ) as exc:
         raise ModelTrainingError(
             "Model training failed because the dataset or "
             "training configuration is invalid."

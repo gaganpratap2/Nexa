@@ -51,3 +51,11 @@ mlartifacts/
 # MLflow experiment tracking
 mlruns/
 mlartifacts/
+
+
+# MLflow local tracking database and artifacts
+mlflow.db
+mlflow.db-shm
+mlflow.db-wal
+mlruns/
+mlartifacts/
