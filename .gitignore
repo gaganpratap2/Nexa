@@ -40,3 +40,14 @@ backend/.env.*
 .env
 .env.*
 !.env.example
+backend/storage/documents/
+
+
+# MLflow local experiment data
+mlruns/
+mlartifacts/
+
+
+# MLflow experiment tracking
+mlruns/
+mlartifacts/

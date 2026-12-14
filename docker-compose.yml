@@ -10,7 +10,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
 
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
 
     volumes:
       - nexa_postgres_data:/var/lib/postgresql/data
@@ -36,6 +36,33 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    container_name: nexa_jaeger
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:16686:16686"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    container_name: nexa_otel_collector
+    restart: unless-stopped
+
+    command:
+      - "--config=/etc/otelcol-contrib/config.yaml"
+
+    volumes:
+      - ./observability/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+
+    ports:
+      - "127.0.0.1:4317:4317"
+
+    depends_on:
+      - jaeger
+
 
 volumes:
   nexa_postgres_data:
