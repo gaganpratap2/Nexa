@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.outbox_event import OutboxEvent
-from app.services.outbox_service import DOCUMENT_PROCESSING_EVENT
+from app.services.outbox_service import (
+    DOCUMENT_PROCESSING_EVENT,
+    ML_TRAINING_EVENT,
+)
 
 
 @dataclass(frozen=True)
@@ -65,7 +68,6 @@ def claim_pending_outbox_events(
     )
 
     events = db.scalars(statement).all()
-
     claimed = []
 
     for event in events:
@@ -134,21 +136,68 @@ def mark_event_failed(
     return True
 
 
+def _publish_event(
+    claimed_event: ClaimedOutboxEvent,
+    publishers: dict[str, Callable[..., Any]],
+) -> None:
+    publisher = publishers.get(claimed_event.event_type)
+
+    if publisher is None:
+        raise ValueError(
+            f"Unsupported outbox event type: {claimed_event.event_type}"
+        )
+
+    payload = claimed_event.payload
+
+    if claimed_event.event_type == DOCUMENT_PROCESSING_EVENT:
+        document_id = str(UUID(payload["document_id"]))
+        organization_id = str(UUID(payload["organization_id"]))
+
+        publisher(args=[document_id, organization_id])
+        return
+
+    if claimed_event.event_type == ML_TRAINING_EVENT:
+        job_id = str(UUID(payload["job_id"]))
+        organization_id = str(UUID(payload["organization_id"]))
+
+        # The task receives only the job ID. The worker loads and
+        # verifies the organization from the database.
+        publisher(args=[job_id])
+        return
+
+    raise ValueError(
+        f"Unsupported outbox event type: {claimed_event.event_type}"
+    )
+
+
 def dispatch_outbox_events(
     batch_size: int = 100,
     lease_seconds: int = 300,
     publisher: Callable[..., Any] | None = None,
+    publishers: dict[str, Callable[..., Any]] | None = None,
 ) -> dict[str, int]:
     """
     Claim events in a short transaction, publish outside that
     transaction, then record the outcome in a new transaction.
 
     Delivery is at-least-once, not exactly-once.
-    """
-    if publisher is None:
-        from app.tasks.document_tasks import process_document_task
 
-        publisher = process_document_task.apply_async
+    `publisher` is retained for backward compatibility and overrides
+    only the document-processing publisher.
+    """
+    if publishers is None:
+        from app.tasks.document_tasks import process_document_task
+        from app.tasks.ml_tasks import run_ml_training_task
+
+        event_publishers = {
+            DOCUMENT_PROCESSING_EVENT: process_document_task.apply_async,
+            ML_TRAINING_EVENT: run_ml_training_task.apply_async,
+        }
+    else:
+        event_publishers = dict(publishers)
+
+    if publisher is not None:
+        event_publishers[DOCUMENT_PROCESSING_EVENT] = publisher
 
     claim_db = SessionLocal()
 
@@ -169,21 +218,9 @@ def dispatch_outbox_events(
 
     for claimed_event in claimed_events:
         try:
-            if claimed_event.event_type != DOCUMENT_PROCESSING_EVENT:
-                raise ValueError(
-                    f"Unsupported outbox event type: "
-                    f"{claimed_event.event_type}"
-                )
-
-            document_id = claimed_event.payload["document_id"]
-            organization_id = claimed_event.payload["organization_id"]
-
-            # Publish outside the database transaction.
-            publisher(
-                args=[document_id, organization_id]
-            )
-
+            _publish_event(claimed_event, event_publishers)
             outcome = "published"
+            publish_error = None
 
         except Exception as exc:
             outcome = "failed"

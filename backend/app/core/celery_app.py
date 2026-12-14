@@ -21,6 +21,7 @@ celery_app.conf.update(
     imports=(
         "app.tasks.document_tasks",
         "app.tasks.outbox_tasks",
+        "app.tasks.ml_tasks",
     ),
 
     task_serializer="json",

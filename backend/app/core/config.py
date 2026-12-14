@@ -60,6 +60,15 @@ class Settings(BaseSettings):
     OTEL_EXPORTER_OTLP_ENDPOINT: str = "http://localhost:4317"
     OTEL_EXPORTER_OTLP_INSECURE: bool = True
 
+
+    MLFLOW_TRACKING_URI: str = "sqlite:///mlflow.db"
+
+    ML_DATASET_STORAGE_DIR: Path = (
+        Path(__file__).resolve().parents[2]
+        / "storage"
+        / "ml_datasets"
+    )
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_ENV_FILE,
         env_file_encoding="utf-8",
