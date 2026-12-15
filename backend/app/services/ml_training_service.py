@@ -170,7 +170,12 @@ def _get_authorized_dataset(claim):
         db.close()
 
 
-def _mark_job_failed(job_id: UUID, error: Exception):
+
+def _mark_job_failed(
+    job_id: UUID,
+    error: Exception,
+    expected_lease: datetime,
+):
     db = SessionLocal()
 
     try:
@@ -180,11 +185,25 @@ def _mark_job_failed(job_id: UUID, error: Exception):
             .with_for_update()
         )
 
-        if job is None or job.status != "running":
+        now = _utc_now()
+
+        # A worker may update the job only while it owns
+        # the current, unexpired lease.
+        if (
+            job is None
+            or job.status != "running"
+            or job.lease_expires_at != expected_lease
+            or job.lease_expires_at is None
+            or job.lease_expires_at <= now
+        ):
+            logger.warning(
+                "Ignoring stale ML worker failure for job %s",
+                job_id,
+            )
             return
 
         job.status = "failed"
-        job.completed_at = _utc_now()
+        job.completed_at = now
         job.lease_expires_at = None
         job.error_code = type(error).__name__[:100]
         job.error_message = (
@@ -205,6 +224,7 @@ def _mark_job_failed(job_id: UUID, error: Exception):
         db.close()
 
 
+
 def _persist_success(job_id: UUID, result, expected_lease):
     db = SessionLocal()
 
@@ -215,13 +235,23 @@ def _persist_success(job_id: UUID, result, expected_lease):
             .with_for_update()
         )
 
-        if job is None or job.status != "running" or job.lease_expires_at != expected_lease:
-            raise RuntimeError("Training job is no longer owned by this worker")
+        now = _utc_now()
+
+        if (
+            job is None
+            or job.status != "running"
+            or job.lease_expires_at != expected_lease
+            or job.lease_expires_at is None
+            or job.lease_expires_at <= now
+        ):
+            raise RuntimeError(
+                "Training job lease is expired or no longer owned by this worker"
+            )
 
         registered_model = result.registered_model
 
         job.status = "completed"
-        job.completed_at = _utc_now()
+        job.completed_at = now
         job.lease_expires_at = None
 
         job.dataset_version = result.dataset_version.version_id
@@ -332,7 +362,11 @@ def execute_ml_training_job(job_id: UUID) -> dict:
             type(exc).__name__,
         )
 
-        _mark_job_failed(job_id, exc)
+        _mark_job_failed(
+            job_id,
+            exc,
+            claim["lease_expires_at"],
+        )
 
         return {
             "job_id": str(job_id),
