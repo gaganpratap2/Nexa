@@ -15,6 +15,8 @@ from app.models.membership import OrganizationMember
 from app.models.user import User
 from app.ml.evaluation.quality_gates import QualityThresholds
 from app.ml.training.pipeline import run_classification_pipeline
+from sqlalchemy import or_
+from app.services.outbox_service import create_ml_training_event
 
 
 logger = logging.getLogger(__name__)
@@ -336,3 +338,84 @@ def execute_ml_training_job(job_id: UUID) -> dict:
             "job_id": str(job_id),
             "status": "failed",
         }
+
+
+
+
+MAX_ML_TRAINING_ATTEMPTS = 3
+
+
+def recover_stale_ml_training_jobs(batch_size: int = 100) -> dict:
+    """
+    Requeue expired ML training jobs using the transactional outbox.
+
+    Jobs that exhausted their attempts are marked failed.
+    """
+    if batch_size < 1 or batch_size > 1000:
+        raise ValueError("batch_size must be between 1 and 1000")
+
+    db = SessionLocal()
+
+    recovered = 0
+    permanently_failed = 0
+
+    try:
+        now = _utc_now()
+
+        stale_jobs = db.scalars(
+            select(MLTrainingJob)
+            .where(
+                MLTrainingJob.status == "running",
+                or_(
+                    MLTrainingJob.lease_expires_at.is_(None),
+                    MLTrainingJob.lease_expires_at <= now,
+                ),
+            )
+            .order_by(MLTrainingJob.created_at.asc())
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        ).all()
+
+        for job in stale_jobs:
+            if job.attempts >= MAX_ML_TRAINING_ATTEMPTS:
+                job.status = "failed"
+                job.completed_at = now
+                job.lease_expires_at = None
+                job.error_code = "MaxAttemptsExceeded"
+                job.error_message = (
+                    "Training job exceeded its maximum "
+                    "number of execution attempts."
+                )
+
+                permanently_failed += 1
+                continue
+
+            job.status = "queued"
+            job.lease_expires_at = None
+            job.error_code = None
+            job.error_message = None
+
+            # Job requeue and outbox event must commit together.
+            create_ml_training_event(
+                db=db,
+                job_id=job.id,
+                organization_id=job.organization_id,
+            )
+
+            recovered += 1
+
+        db.commit()
+
+        return {
+            "recovered": recovered,
+            "permanently_failed": permanently_failed,
+            "processed": len(stale_jobs),
+        }
+
+    except Exception:
+        db.rollback()
+        logger.exception("Stale ML training job recovery failed")
+        raise
+
+    finally:
+        db.close()

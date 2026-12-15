@@ -9,6 +9,7 @@ from celery.signals import worker_init, worker_shutdown
 from app.core.database import engine
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 
+
 settings = get_settings()
 
 celery_app = Celery(
@@ -46,6 +47,10 @@ celery_app.conf.update(
         "dispatch-outbox-events-every-10-seconds": {
             "task": "nexa.dispatch_outbox_events",
             "schedule": 10.0,
+        },
+            "recover-stale-ml-training-jobs": {
+            "task": "nexa.recover_stale_ml_training_jobs",
+            "schedule": 60.0,
         },
     },
 )
