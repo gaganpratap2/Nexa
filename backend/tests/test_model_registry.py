@@ -189,3 +189,46 @@ def test_missing_quality_gate_is_rejected(tracking_uri):
             tracking_uri=tracking_uri,
             quality_gate_passed=False,
         )
+
+
+
+
+def test_invalid_alias_is_rejected(tracking_uri):
+    with pytest.raises(ModelRegistryError):
+        get_model_version_by_alias(
+            model_name="nexa-model",
+            alias="production",
+            tracking_uri=tracking_uri,
+        )
+
+
+@pytest.mark.parametrize("version", [True, False, "0", "-1", "1.5", "abc"])
+def test_invalid_model_version_is_rejected(
+    tracking_uri,
+    version,
+):
+    with pytest.raises(ModelRegistryError):
+        promote_model_version(
+            model_name="nexa-model",
+            version=version,
+            tracking_uri=tracking_uri,
+            quality_gate_passed=True,
+        )
+
+
+def test_empty_tracking_uri_is_rejected():
+    with pytest.raises(ModelRegistryError):
+        get_model_version_by_alias(
+            model_name="nexa-model",
+            alias="champion",
+            tracking_uri=" ",
+        )
+
+
+def test_empty_model_uri_is_rejected(tracking_uri):
+    with pytest.raises(ModelRegistryError):
+        register_model_version(
+            model_uri=" ",
+            model_name="nexa-model",
+            tracking_uri=tracking_uri,
+        )
