@@ -61,7 +61,8 @@ class Settings(BaseSettings):
     OTEL_EXPORTER_OTLP_INSECURE: bool = True
 
 
-    MLFLOW_TRACKING_URI: str = "sqlite:///mlflow.db"
+    # MLFLOW_TRACKING_URI: str = "sqlite:///mlflow.db"
+    MLFLOW_TRACKING_URI: str = "http://localhost:5000"
 
     ML_DATASET_STORAGE_DIR: Path = (
         Path(__file__).resolve().parents[2]
