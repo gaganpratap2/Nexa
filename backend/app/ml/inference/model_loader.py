@@ -1,4 +1,4 @@
-
+import mlflow.sklearn
 from collections import OrderedDict
 from threading import RLock
 from typing import Any, Callable
@@ -52,7 +52,12 @@ class ModelLoader:
         # tracking URI. NEXA uses one centralized tracking server.
         mlflow.set_tracking_uri(tracking_uri)
 
-        self._model_loader = model_loader or mlflow.pyfunc.load_model
+        # self._model_loader = model_loader or mlflow.pyfunc.load_model
+        self._model_loader = (
+            model_loader
+            if model_loader is not None
+            else mlflow.sklearn.load_model
+        )
         self._client_factory = client_factory or MlflowClient
 
         self._client = self._client_factory(
