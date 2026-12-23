@@ -241,11 +241,71 @@ class InferenceService:
 
         return probabilities
 
+    # def predict(
+    #     self,
+    #     model_name: str,
+    #     records: list[dict[str, Any]],
+    #     alias: str = "champion",
+    # ) -> PredictionResult:
+    #     _validate_records(records, self.max_batch_size)
+
+    #     try:
+    #         model = self.model_loader.load_by_alias(
+    #             model_name=model_name,
+    #             alias=alias,
+    #         )
+    #     except ModelLoadError as exc:
+    #         raise InferenceServiceError(
+    #             "The requested registered model could not be loaded."
+    #         ) from exc
+
+    #     expected_features = self._get_feature_names(model)
+
+    #     dataframe = self._build_dataframe(
+    #         records,
+    #         expected_features,
+    #     )
+
+    #     try:
+    #         raw_predictions = model.predict(dataframe)
+    #     except Exception as exc:
+    #         raise InferenceServiceError(
+    #             "Model prediction failed."
+    #         ) from exc
+
+    #     predictions = [
+    #         _to_python_value(value)
+    #         for value in raw_predictions
+    #     ]
+
+    #     if len(predictions) != len(records):
+    #         raise InferenceServiceError(
+    #             "The model returned an unexpected prediction count."
+    #         )
+
+    #     classes = self._get_classes(model)
+
+    #     probabilities = self._get_probabilities(
+    #         model,
+    #         dataframe,
+    #         classes,
+    #     )
+
+    #     return PredictionResult(
+    #         model_name=model_name,
+    #         model_alias=alias,
+    #         predictions=predictions,
+    #         classes=classes,
+    #         probabilities=probabilities,
+    #         prediction_count=len(predictions),
+    #      )
+
+
     def predict(
-        self,
-        model_name: str,
-        records: list[dict[str, Any]],
-        alias: str = "champion",
+         self,
+         model_name: str,
+         records: list[dict[str, Any]],
+         alias: str = "champion",
     ) -> PredictionResult:
         _validate_records(records, self.max_batch_size)
 
@@ -259,6 +319,47 @@ class InferenceService:
                 "The requested registered model could not be loaded."
             ) from exc
 
+        return self._predict_loaded_model(
+            model=model,
+            model_name=model_name,
+            model_alias=alias,
+            records=records,
+        )
+
+
+    def predict_version(
+        self,
+        model_name: str,
+        version: str,
+        records: list[dict[str, Any]],
+    ) -> PredictionResult:
+        """Predict using an immutable registered model version."""
+        _validate_records(records, self.max_batch_size)
+
+        try:
+            model = self.model_loader.load_version(
+                model_name=model_name,
+                version=version,
+            )
+        except ModelLoadError as exc:
+            raise InferenceServiceError(
+                "The requested registered model version could not be loaded."
+            ) from exc
+
+        return self._predict_loaded_model(
+            model=model,
+            model_name=model_name,
+            model_alias=f"version:{version}",
+            records=records,
+        )
+
+    def _predict_loaded_model(
+        self,
+        model: Any,
+        model_name: str,
+        model_alias: str,
+        records: list[dict[str, Any]],
+    ) -> PredictionResult:
         expected_features = self._get_feature_names(model)
 
         dataframe = self._build_dataframe(
@@ -293,7 +394,7 @@ class InferenceService:
 
         return PredictionResult(
             model_name=model_name,
-            model_alias=alias,
+            model_alias=model_alias,
             predictions=predictions,
             classes=classes,
             probabilities=probabilities,

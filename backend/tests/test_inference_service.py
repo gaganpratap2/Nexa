@@ -31,14 +31,21 @@ class FakePipeline:
         )
 
 
+
 class FakeModelLoader:
     def __init__(self, model=None):
         self.model = model or FakePipeline()
         self.calls = []
+        self.version_calls = []
 
     def load_by_alias(self, model_name, alias):
         self.calls.append((model_name, alias))
         return self.model
+
+    def load_version(self, model_name, version):
+        self.version_calls.append((model_name, version))
+        return self.model
+
 
 
 def make_service(model=None, max_batch_size=1000):
@@ -253,3 +260,32 @@ def test_invalid_batch_size_configuration_is_rejected():
             max_batch_size=True,
         )
 
+
+
+def test_predict_version_uses_exact_registered_version():
+    service, loader = make_service()
+
+    result = service.predict_version(
+        model_name="nexa-classifier",
+        version="3",
+        records=[valid_record()],
+    )
+
+    assert result.predictions == ["approved"]
+    assert result.model_alias == "version:3"
+    assert loader.version_calls == [
+        ("nexa-classifier", "3")
+    ]
+
+
+def test_predict_version_rejects_invalid_records():
+    service, loader = make_service()
+
+    with pytest.raises(InvalidPredictionInput):
+        service.predict_version(
+            model_name="nexa-classifier",
+            version="3",
+            records=[],
+        )
+
+    assert loader.version_calls == []
