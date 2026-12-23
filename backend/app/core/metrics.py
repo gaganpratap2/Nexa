@@ -134,3 +134,117 @@ def record_llm_metrics(event) -> None:
     except Exception:
         # Observability must never break the main application.
         logger.exception("Failed to record LLM Prometheus metrics.")
+
+
+
+# ---------------------------------------------------------
+# ML prediction metrics
+# ---------------------------------------------------------
+
+ML_PREDICTION_REQUESTS = Counter(
+    "nexa_ml_prediction_requests_total",
+    "Total number of ML prediction requests.",
+    ["status"],
+)
+
+ML_PREDICTION_DURATION = Histogram(
+    "nexa_ml_prediction_duration_seconds",
+    "ML prediction request duration in seconds.",
+    ["status"],
+    buckets=(
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1.0,
+        2.5,
+        5.0,
+        10.0,
+        30.0,
+        60.0,
+    ),
+)
+
+ML_PREDICTION_RECORDS = Counter(
+    "nexa_ml_prediction_records_total",
+    "Total number of individual records processed by ML inference.",
+)
+
+ML_PREDICTION_FAILURES = Counter(
+    "nexa_ml_prediction_failures_total",
+    "Total number of failed ML prediction requests.",
+    ["error_type"],
+)
+
+
+def record_ml_prediction_metrics(
+    *,
+    status: str,
+    latency_seconds: float,
+    prediction_count: int = 0,
+    error_type: str | None = None,
+) -> None:
+    """
+    Record ML prediction operational metrics.
+
+    Observability failures must never interrupt inference.
+    Labels must remain low-cardinality.
+    """
+
+    try:
+        if status not in {"succeeded", "failed"}:
+            logger.warning("Invalid ML prediction metrics status.")
+            return
+
+        if (
+            isinstance(latency_seconds, bool)
+            or not isinstance(latency_seconds, (int, float))
+            or latency_seconds < 0
+        ):
+            logger.warning("Invalid ML prediction latency.")
+            return
+
+        if (
+            isinstance(prediction_count, bool)
+            or not isinstance(prediction_count, int)
+            or prediction_count < 0
+        ):
+            logger.warning("Invalid ML prediction count.")
+            return
+
+        ML_PREDICTION_REQUESTS.labels(
+            status=status,
+        ).inc()
+
+        ML_PREDICTION_DURATION.labels(
+            status=status,
+        ).observe(latency_seconds)
+
+        if status == "succeeded":
+            ML_PREDICTION_RECORDS.inc(prediction_count)
+
+        else:
+            # Never use raw exception messages as metric labels.
+            allowed_error_types = {
+                "model_load",
+                "model_inference",
+                "internal",
+            }
+
+            safe_error_type = (
+                error_type
+                if error_type in allowed_error_types
+                else "internal"
+            )
+
+            ML_PREDICTION_FAILURES.labels(
+                error_type=safe_error_type,
+            ).inc()
+
+    except Exception:
+        logger.exception(
+            "Failed to record ML prediction Prometheus metrics."
+        )

@@ -1,7 +1,8 @@
-
 import logging
 from functools import lru_cache
 from uuid import UUID
+import time
+from app.core.metrics import record_ml_prediction_metrics
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -22,6 +23,7 @@ from app.schemas.ml_predictions import (
     MLPredictionRequest,
     MLPredictionResponse,
 )
+from app.services.ml_prediction_audit_service import record_ml_prediction
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +96,9 @@ def create_predictions(
             detail="Training job has no registered model version.",
         )
 
+    
+    started_at = time.perf_counter()
+
     try:
         result = inference_service.predict_version(
             model_name=job.registered_model_name,
@@ -102,12 +107,50 @@ def create_predictions(
         )
 
     except InvalidPredictionInput as exc:
+        elapsed = time.perf_counter() - started_at
+
+        record_ml_prediction_metrics(
+            status="failed",
+            latency_seconds=elapsed,
+            error_type="internal",
+        )
+
+        record_ml_prediction(
+            organization_id=membership.organization_id,
+            training_job_id=job.id,
+            model_name=job.registered_model_name,
+            model_version=job.registered_model_version,
+            prediction_count=0,
+            latency_ms=elapsed * 1000,
+            status="failed",
+            error_code="invalid_input",
+        )
+
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         ) from exc
 
     except InferenceServiceError as exc:
+        elapsed = time.perf_counter() - started_at
+
+        record_ml_prediction_metrics(
+            status="failed",
+            latency_seconds=elapsed,
+            error_type="model_inference",
+        )
+
+        record_ml_prediction(
+            organization_id=membership.organization_id,
+            training_job_id=job.id,
+            model_name=job.registered_model_name,
+            model_version=job.registered_model_version,
+            prediction_count=0,
+            latency_ms=elapsed * 1000,
+            status="failed",
+            error_code="model_inference",
+        )
+
         logger.exception(
             "Prediction failed for training job %s",
             job.id,
@@ -117,6 +160,55 @@ def create_predictions(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The registered model is temporarily unavailable.",
         ) from exc
+
+    except Exception as exc:
+        elapsed = time.perf_counter() - started_at
+
+        record_ml_prediction_metrics(
+            status="failed",
+            latency_seconds=elapsed,
+            error_type="internal",
+        )
+
+        record_ml_prediction(
+            organization_id=membership.organization_id,
+            training_job_id=job.id,
+            model_name=job.registered_model_name,
+            model_version=job.registered_model_version,
+            prediction_count=0,
+            latency_ms=elapsed * 1000,
+            status="failed",
+            error_code="internal",
+        )
+
+        logger.exception(
+            "Unexpected prediction API failure for training job %s",
+            job.id,
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An internal prediction error occurred.",
+        ) from exc
+
+    else:
+        elapsed = time.perf_counter() - started_at
+
+        record_ml_prediction_metrics(
+            status="succeeded",
+            latency_seconds=elapsed,
+            prediction_count=result.prediction_count,
+        )
+
+        record_ml_prediction(
+            organization_id=membership.organization_id,
+            training_job_id=job.id,
+            model_name=result.model_name,
+            model_version=job.registered_model_version,
+            prediction_count=result.prediction_count,
+            latency_ms=elapsed * 1000,
+            status="succeeded",
+        )
 
     return MLPredictionResponse(
         training_job_id=job.id,

@@ -8,6 +8,7 @@ from app.models.refresh_token import RefreshToken
 from app.models.outbox_event import OutboxEvent
 from app.models.llm_usage_record import LLMUsageRecord
 from app.models.ml_training_job import MLTrainingJob
+from app.models.ml_prediction_record import MLPredictionRecord
 
 __all__ = [
     "User",
@@ -19,4 +20,5 @@ __all__ = [
     "OutboxEvent",
     "LLMUsageRecord",
     "MLTrainingJob",
+    "MLPredictionRecord"
 ]
