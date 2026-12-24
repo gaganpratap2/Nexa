@@ -39,20 +39,26 @@ celery_app.conf.update(
     task_soft_time_limit=540,
     result_expires=3600,
 
+    
     beat_schedule={
         "recover-stale-documents-every-five-minutes": {
             "task": "nexa.recover_stale_documents",
             "schedule": 300.0,
         },
         "dispatch-outbox-events-every-10-seconds": {
-            "task": "nexa.dispatch_outbox_events",
+           "task": "nexa.dispatch_outbox_events",
             "schedule": 10.0,
         },
-            "recover-stale-ml-training-jobs": {
+        "recover-stale-ml-training-jobs": {
             "task": "nexa.recover_stale_ml_training_jobs",
             "schedule": 60.0,
         },
+        "evaluate-ml-retraining-policies-every-five-minutes": {
+            "task": "nexa.evaluate_ml_retraining_policies",
+            "schedule": 300.0,
+        },
     },
+
 )
 
 

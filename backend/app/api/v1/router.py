@@ -12,6 +12,7 @@ from app.api.v1.usage import router as usage_router
 from app.api.v1.ml_training import router as ml_training_router
 from app.api.v1.ml_predictions import router as ml_predictions_router
 from app.api.v1.ml_monitoring import router as ml_monitoring_router
+from app.api.v1.ml_retraining import router as ml_retraining_router
 
 
 @router.get("/health")
@@ -31,3 +32,5 @@ router.include_router(usage_router)
 router.include_router(ml_training_router)
 router.include_router(ml_predictions_router)
 router.include_router(ml_monitoring_router)
+router.include_router(ml_retraining_router)
+
