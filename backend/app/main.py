@@ -16,10 +16,15 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.celery import CeleryInstrumentor
 from app.core.celery_app import celery_app
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from app.core.request_size_middleware import RequestBodySizeLimitMiddleware
 
 configure_logging()
 
 settings = get_settings()
+
+MAX_REQUEST_BODY_SIZE_BYTES = (
+    settings.MAX_REQUEST_BODY_SIZE_MB * 1024 * 1024
+)
 
 tracer_provider = configure_tracing(
     service_name="nexa-api",
@@ -51,6 +56,11 @@ app = FastAPI(
 )
 app.add_middleware(RequestCorrelationMiddleware)
 app.add_middleware(PrometheusMetricsMiddleware)
+app.add_middleware(
+    RequestBodySizeLimitMiddleware,
+    max_body_size_bytes=MAX_REQUEST_BODY_SIZE_BYTES,
+    body_timeout_seconds=settings.REQUEST_BODY_TIMEOUT_SECONDS,
+)
 Instrumentator().instrument(app).expose(app)
 
 app.include_router(

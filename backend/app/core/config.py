@@ -2,7 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,16 @@ class Settings(BaseSettings):
     DOCUMENT_PROCESSING_TIMEOUT_SECONDS: int = 900
 
     MAX_UPLOAD_SIZE_MB: int = 20
+
+    MAX_REQUEST_BODY_SIZE_MB: int = Field(
+        default=10,
+        gt=0,
+    )
+
+    REQUEST_BODY_TIMEOUT_SECONDS: float = Field(
+        default=120.0,
+        gt=0,
+    )
 
     DOCUMENT_STORAGE_DIR: Path = (
         Path(__file__).resolve().parents[2]

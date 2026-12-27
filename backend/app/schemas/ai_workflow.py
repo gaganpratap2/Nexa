@@ -15,7 +15,7 @@ class AIWorkflowAPIRequest(BaseModel):
     query: str | None = Field(
         default=None,
         min_length=1,
-        max_length=20_000,
+        max_length=2_000,
     )
 
     include_rag: bool = True
@@ -23,7 +23,7 @@ class AIWorkflowAPIRequest(BaseModel):
     top_k: int = Field(
         default=5,
         ge=1,
-        le=100,
+        le=50,
     )
 
     min_similarity: float | None = Field(
@@ -35,7 +35,7 @@ class AIWorkflowAPIRequest(BaseModel):
     max_context_chars: int = Field(
         default=12_000,
         ge=1,
-        le=100_000,
+        le=50_000,
     )
 
     training_job_id: UUID | None = None

@@ -231,6 +231,7 @@ def record_ml_prediction_metrics(
             allowed_error_types = {
                 "model_load",
                 "model_inference",
+                "invalid_input",
                 "internal",
             }
 

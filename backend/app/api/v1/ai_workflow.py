@@ -60,9 +60,6 @@ def execute_ai_workflow(
     inference_service=Depends(get_inference_service),
 ) -> AIWorkflowAPIResponse:
 
-    # ---------------------------------------------------------
-    # 1. Verify organization access
-    # ---------------------------------------------------------
 
     if organization_id != membership.organization_id:
         raise HTTPException(
@@ -70,9 +67,6 @@ def execute_ai_workflow(
             detail="You do not have access to this organization.",
         )
 
-    # ---------------------------------------------------------
-    # 2. Resolve and validate the ML training job
-    # ---------------------------------------------------------
 
     training_job = None
 
@@ -106,9 +100,6 @@ def execute_ai_workflow(
                 detail="The training job has no registered model version.",
             )
 
-    # ---------------------------------------------------------
-    # 3. Create request-scoped LLM usage callback
-    # ---------------------------------------------------------
 
     def usage_callback(event: LLMUsageEvent) -> None:
         record_llm_metrics(event)
@@ -119,9 +110,6 @@ def execute_ai_workflow(
             user_id=membership.user_id,
         )
 
-    # ---------------------------------------------------------
-    # 4. Configure RAG only when requested
-    # ---------------------------------------------------------
 
     answer_generator = None
 
@@ -137,9 +125,9 @@ def execute_ai_workflow(
                 detail="The LLM service is not configured or available.",
             ) from exc
 
-    # ---------------------------------------------------------
+
     # 5. Construct trusted internal workflow request
-    # ---------------------------------------------------------
+
 
     internal_request = AIWorkflowRequest(
         query=request.query,
@@ -160,9 +148,9 @@ def execute_ai_workflow(
         records=request.records,
     )
 
-    # ---------------------------------------------------------
+
     # 6. Execute the unified workflow
-    # ---------------------------------------------------------
+  
 
     started_at = time.perf_counter()
 
@@ -228,9 +216,9 @@ def execute_ai_workflow(
             detail="The AI workflow could not be completed.",
         ) from exc
 
-    # ---------------------------------------------------------
+
     # 7. Convert RAG result
-    # ---------------------------------------------------------
+  
 
     rag_response = None
 
@@ -268,9 +256,9 @@ def execute_ai_workflow(
             ),
         )
 
-    # ---------------------------------------------------------
+    
     # 8. Convert ML result and record audit metadata
-    # ---------------------------------------------------------
+    
 
     ml_response = None
 
@@ -311,9 +299,9 @@ def execute_ai_workflow(
             probabilities=prediction.probabilities,
         )
 
-    # ---------------------------------------------------------
+   
     # 9. Return unified response
-    # ---------------------------------------------------------
+    
 
     return AIWorkflowAPIResponse(
         rag=rag_response,
@@ -342,11 +330,7 @@ def _record_failed_ml_attempt(
         status="failed",
         latency_seconds=latency_seconds,
         prediction_count=0,
-        error_type=(
-            "model_load"
-            if error_code == "model_inference"
-            else error_code
-        ),
+        error_type=error_code,
     )
 
     record_ml_prediction(
