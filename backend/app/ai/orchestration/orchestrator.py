@@ -1,10 +1,9 @@
+
 from typing import Callable
 from uuid import UUID
-from typing import Callable
 
-from opentelemetry import trace   #A trace represents the journey of a request through your application.
+from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
-
 from sqlalchemy.orm import Session
 
 from app.ai.orchestration.exceptions import (
@@ -14,7 +13,6 @@ from app.ai.orchestration.state import (
     AIWorkflowRequest,
     AIWorkflowResult,
 )
-
 from app.ml.inference.inference_service import InferenceService
 from app.services.llm_provider import LLMAnswerGenerator
 from app.services.rag_pipeline import (
@@ -24,17 +22,17 @@ from app.services.rag_pipeline import (
 
 
 RAGRunner = Callable[..., RAGResponse]
-# RAGRunner represents any callable (function or callable object) that can accept arguments and returns a RAGResponse.
 
 tracer = trace.get_tracer("nexa.ai.orchestration")
+
 
 class AIOrchestrator:
     """
     Coordinates existing NEXA AI capabilities.
-    This class does not implement retrieval, model inference,
-    or LLM generation itself. It delegates those responsibilities to existing services.
-    """
 
+    Retrieval, LLM generation and ML inference are delegated
+    to their respective services.
+    """
 
     def __init__(
         self,
@@ -46,11 +44,11 @@ class AIOrchestrator:
 
     def execute(
         self,
-        db:Session,
-        organization_id : UUID,
+        db: Session,
+        organization_id: UUID,
         request: AIWorkflowRequest,
         answer_generator: Callable[[str, str], str] | None = None,
-    )-> AIWorkflowResult:
+    ) -> AIWorkflowResult:
 
         with tracer.start_as_current_span(
             "nexa.ai.orchestration.execute"
@@ -70,7 +68,6 @@ class AIOrchestrator:
                 prediction_result = None
 
                 if request.include_rag:
-
                     if answer_generator is None:
                         raise AIOrchestrationConfigurationError(
                             "An answer generator is required for RAG."
@@ -93,7 +90,6 @@ class AIOrchestrator:
                         True,
                     )
 
-
                 if request.model_name is not None:
                     if self.inference_service is None:
                         raise AIOrchestrationConfigurationError(
@@ -102,11 +98,20 @@ class AIOrchestrator:
 
                     assert request.records is not None
 
-                    prediction_result = self.inference_service.predict(
-                        model_name=request.model_name,
-                        records=request.records,
-                        alias=request.model_alias,
-                    )
+                    if request.model_version is not None:
+                        prediction_result = (
+                            self.inference_service.predict_version(
+                                model_name=request.model_name,
+                                version=request.model_version,
+                                records=request.records,
+                            )
+                        )
+                    else:
+                        prediction_result = self.inference_service.predict(
+                            model_name=request.model_name,
+                            records=request.records,
+                            alias=request.model_alias,
+                        )
 
                     span.set_attribute(
                         "ai.workflow.ml.completed",
@@ -129,8 +134,5 @@ class AIOrchestrator:
                     type(exc).__name__,
                 )
 
-                span.set_status(
-                    Status(StatusCode.ERROR)
-                )
-
+                span.set_status(Status(StatusCode.ERROR))
                 raise
