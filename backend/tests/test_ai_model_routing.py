@@ -1,0 +1,182 @@
+from decimal import Decimal
+
+import pytest
+
+from app.ai.routing.contracts import (
+    ModelCandidate,
+    RoutingContext,
+    RoutingDecision,
+)
+from app.ai.routing.exceptions import NoEligibleModelError
+from app.ai.routing.router import (
+    DeterministicModelRouter,
+    ModelRouter,
+)
+
+
+@pytest.fixture
+def candidates():
+    return (
+        ModelCandidate(
+            provider="openai",
+            model="model-expensive",
+            supported_tasks=("generation",),
+            priority=20,
+            input_cost_per_million=Decimal("10"),
+            output_cost_per_million=Decimal("20"),
+            max_context_tokens=16000,
+        ),
+        ModelCandidate(
+            provider="openai",
+            model="model-efficient",
+            supported_tasks=("generation", "summarization"),
+            priority=10,
+            input_cost_per_million=Decimal("1"),
+            output_cost_per_million=Decimal("2"),
+            max_context_tokens=8000,
+        ),
+    )
+
+
+def test_selects_highest_priority_eligible_model(candidates):
+    router = DeterministicModelRouter()
+
+    decision = router.route(
+        RoutingContext(task="generation"),
+        candidates,
+    )
+
+    assert decision.candidate.model == "model-efficient"
+    assert "highest routing priority" in decision.reason
+
+
+def test_selects_model_for_supported_task(candidates):
+    router = DeterministicModelRouter()
+
+    decision = router.route(
+        RoutingContext(task="summarization"),
+        candidates,
+    )
+
+    assert decision.candidate.model == "model-efficient"
+
+
+def test_rejects_disabled_model():
+    router = DeterministicModelRouter()
+
+    candidate = ModelCandidate(
+        provider="openai",
+        model="disabled-model",
+        supported_tasks=("generation",),
+        enabled=False,
+    )
+
+    with pytest.raises(NoEligibleModelError):
+        router.route(
+            RoutingContext(task="generation"),
+            [candidate],
+        )
+
+
+def test_rejects_model_exceeding_context_limit():
+    router = DeterministicModelRouter()
+
+    candidate = ModelCandidate(
+        provider="openai",
+        model="small-context",
+        supported_tasks=("generation",),
+        max_context_tokens=1000,
+    )
+
+    with pytest.raises(NoEligibleModelError):
+        router.route(
+            RoutingContext(
+                task="generation",
+                estimated_input_tokens=900,
+                requested_output_tokens=200,
+            ),
+            [candidate],
+        )
+
+
+def test_rejects_model_exceeding_output_limit():
+    router = DeterministicModelRouter()
+
+    candidate = ModelCandidate(
+        provider="openai",
+        model="limited-output",
+        supported_tasks=("generation",),
+        max_output_tokens=500,
+    )
+
+    with pytest.raises(NoEligibleModelError):
+        router.route(
+            RoutingContext(
+                task="generation",
+                requested_output_tokens=1000,
+            ),
+            [candidate],
+        )
+
+
+def test_enforces_cost_budget(candidates):
+    router = DeterministicModelRouter()
+
+    decision = router.route(
+        RoutingContext(
+            task="generation",
+            estimated_input_tokens=1000,
+            requested_output_tokens=1000,
+            max_cost_usd=Decimal("0.003"),
+        ),
+        candidates,
+    )
+
+    assert decision.candidate.model == "model-efficient"
+    assert decision.estimated_cost_usd == Decimal("0.003")
+
+
+def test_rejects_unknown_pricing_when_budget_is_required():
+    router = DeterministicModelRouter()
+
+    candidate = ModelCandidate(
+        provider="openai",
+        model="unknown-price",
+        supported_tasks=("generation",),
+    )
+
+    with pytest.raises(NoEligibleModelError):
+        router.route(
+            RoutingContext(
+                task="generation",
+                max_cost_usd=Decimal("1"),
+            ),
+            [candidate],
+        )
+
+
+def test_router_implements_protocol():
+    assert isinstance(DeterministicModelRouter(), ModelRouter)
+
+
+def test_rejects_empty_task():
+    with pytest.raises(ValueError):
+        RoutingContext(task=" ")
+
+
+def test_rejects_invalid_candidate_priority():
+    with pytest.raises(ValueError):
+        ModelCandidate(
+            provider="openai",
+            model="test-model",
+            supported_tasks=("generation",),
+            priority=-1,
+        )
+
+
+def test_rejects_empty_candidates():
+    with pytest.raises(NoEligibleModelError):
+        DeterministicModelRouter().route(
+            RoutingContext(task="generation"),
+            [],
+        )
