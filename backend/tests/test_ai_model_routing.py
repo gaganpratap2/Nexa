@@ -257,3 +257,75 @@ def test_budget_accepts_exact_cost_boundary(pricing_calculator):
 
     assert decision.candidate.model == "model-efficient"
     assert decision.estimated_cost_usd == Decimal("0.003")
+
+
+
+
+def test_rejects_duplicate_provider_model_candidates():
+    router = DeterministicModelRouter()
+
+    first = ModelCandidate(
+        provider="openai",
+        model="gpt-test",
+        supported_tasks=("generation",),
+        priority=10,
+    )
+
+    duplicate = ModelCandidate(
+        provider="openai",
+        model="gpt-test",
+        supported_tasks=("generation",),
+        priority=20,
+    )
+
+    with pytest.raises(ValueError, match="Duplicate"):
+        router.route_all(
+            RoutingContext(task="generation"),
+            [first, duplicate],
+        )
+
+
+def test_rejects_duplicate_provider_case_insensitively():
+    router = DeterministicModelRouter()
+
+    first = ModelCandidate(
+        provider="openai",
+        model="gpt-test",
+        supported_tasks=("generation",),
+    )
+
+    duplicate = ModelCandidate(
+        provider=" OPENAI ",
+        model="gpt-test",
+        supported_tasks=("generation",),
+    )
+
+    with pytest.raises(ValueError, match="Duplicate"):
+        router.route_all(
+            RoutingContext(task="generation"),
+            [first, duplicate],
+        )
+
+
+def test_rejects_duplicate_even_when_one_candidate_is_disabled():
+    router = DeterministicModelRouter()
+
+    first = ModelCandidate(
+        provider="openai",
+        model="gpt-test",
+        supported_tasks=("generation",),
+        enabled=True,
+    )
+
+    duplicate = ModelCandidate(
+        provider="openai",
+        model="gpt-test",
+        supported_tasks=("generation",),
+        enabled=False,
+    )
+
+    with pytest.raises(ValueError, match="Duplicate"):
+        router.route_all(
+            RoutingContext(task="generation"),
+            [first, duplicate],
+        )

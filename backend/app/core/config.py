@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = 60.0
     OPENAI_MAX_RETRIES: int = 2
 
+    LLM_FALLBACK_MODELS: str = ""
+    LLM_FALLBACK_MAX_ATTEMPTS: int = 2
+
 
     # LLM pricing configuration
     LLM_PRICING_JSON: str = "{}"

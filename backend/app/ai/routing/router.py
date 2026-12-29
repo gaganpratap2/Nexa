@@ -1,3 +1,4 @@
+
 from decimal import Decimal
 from typing import Iterable, Protocol, runtime_checkable
 
@@ -75,6 +76,8 @@ class DeterministicModelRouter:
             tuple[ModelCandidate, Decimal | None]
         ] = []
 
+        seen_models: set[tuple[str, str]] = set()
+
         total_tokens = (
             context.estimated_input_tokens
             + context.requested_output_tokens
@@ -85,6 +88,19 @@ class DeterministicModelRouter:
                 raise TypeError(
                     "Every routing candidate must be a ModelCandidate."
                 )
+
+            identity = (
+                candidate.provider.strip().lower(),
+                candidate.model.strip(),
+            )
+
+            if identity in seen_models:
+                raise ValueError(
+                    "Duplicate provider/model candidate detected: "
+                    f"{identity[0]}/{identity[1]}."
+                )
+
+            seen_models.add(identity)
 
             if not candidate.enabled:
                 continue
@@ -127,7 +143,7 @@ class DeterministicModelRouter:
         eligible.sort(
             key=lambda item: (
                 item[0].priority,
-                item[0].provider,
+                item[0].provider.strip().lower(),
                 item[0].model,
             )
         )

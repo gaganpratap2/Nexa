@@ -73,6 +73,118 @@ LLM_FAILURES = Counter(
 )
 
 
+# ---------------------------------------------------------
+# LLM fallback metrics
+# ---------------------------------------------------------
+
+LLM_FALLBACK_ATTEMPTS = Counter(
+    "nexa_llm_fallback_attempts_total",
+    "Total number of LLM fallback provider attempts.",
+    ["provider", "model", "status"],
+)
+
+LLM_FALLBACK_RECOVERIES = Counter(
+    "nexa_llm_fallback_recoveries_total",
+    "Total number of requests successfully recovered by fallback models.",
+    ["provider", "model"],
+)
+
+LLM_FALLBACK_FAILURES = Counter(
+    "nexa_llm_fallback_failures_total",
+    "Total number of failed LLM fallback provider attempts.",
+    ["provider", "model"],
+)
+
+LLM_FALLBACK_ATTEMPT_DURATION = Histogram(
+    "nexa_llm_fallback_attempt_duration_seconds",
+    "Duration of individual LLM fallback provider attempts.",
+    ["provider", "model"],
+    buckets=(
+        0.1,
+        0.25,
+        0.5,
+        1.0,
+        2.0,
+        5.0,
+        10.0,
+        20.0,
+        30.0,
+        60.0,
+        120.0,
+    ),
+)
+
+
+def record_llm_fallback_attempt(
+    *,
+    provider: str,
+    model: str,
+    status: str,
+    latency_seconds: float,
+    attempt: int,
+) -> None:
+    """
+    Record one fallback provider attempt.
+
+    A recovery is recorded when a non-primary candidate succeeds.
+    Metrics failures must never interrupt LLM execution.
+    """
+
+    try:
+        if status not in {"succeeded", "failed"}:
+            logger.warning("Invalid LLM fallback metrics status.")
+            return
+
+        if not isinstance(provider, str) or not provider:
+            provider = "unknown"
+
+        if not isinstance(model, str) or not model:
+            model = "unknown"
+
+        if (
+            isinstance(latency_seconds, bool)
+            or not isinstance(latency_seconds, (int, float))
+            or latency_seconds < 0
+        ):
+            logger.warning("Invalid LLM fallback latency.")
+            return
+
+        if (
+            isinstance(attempt, bool)
+            or not isinstance(attempt, int)
+            or attempt <= 0
+        ):
+            logger.warning("Invalid LLM fallback attempt number.")
+            return
+
+        LLM_FALLBACK_ATTEMPTS.labels(
+            provider=provider,
+            model=model,
+            status=status,
+        ).inc()
+
+        LLM_FALLBACK_ATTEMPT_DURATION.labels(
+            provider=provider,
+            model=model,
+        ).observe(latency_seconds)
+
+        if status == "failed":
+            LLM_FALLBACK_FAILURES.labels(
+                provider=provider,
+                model=model,
+            ).inc()
+
+        elif attempt > 1:
+            LLM_FALLBACK_RECOVERIES.labels(
+                provider=provider,
+                model=model,
+            ).inc()
+
+    except Exception:
+        logger.exception(
+            "Failed to record LLM fallback metrics."
+        )
+
 
 def record_llm_metrics(event) -> None:
     """
