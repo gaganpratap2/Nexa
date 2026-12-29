@@ -206,8 +206,11 @@ class OpenAIProvider:
                 ),
             ) or (
                 isinstance(status_code, int)
-                and status_code >= 500
-                    )
+                and (
+                    status_code in {408 , 409}
+                    or status_code >= 500
+                ) 
+            )
 
             logger.warning(
                 "llm_request_failed",

@@ -410,3 +410,63 @@ def test_llm_provider_error_defaults_to_non_retryable():
     error = LLMProviderError("Unknown provider failure")
 
     assert error.retryable is False
+
+
+
+
+@pytest.mark.parametrize(
+    "status_code",
+    [408, 409, 500, 502, 503, 504],
+)
+def test_openai_provider_marks_transient_http_statuses_retryable(
+    status_code,
+):
+    client, configured_client = make_client()
+
+    configured_client.responses.create.side_effect = (
+        openai.APIStatusError(
+            message="Temporary HTTP failure",
+            response=MagicMock(status_code=status_code),
+            body=None,
+        )
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    with pytest.raises(LLMProviderError) as exc_info:
+        provider.generate(make_request())
+
+    assert exc_info.value.retryable is True
+    assert exc_info.value.provider == "openai"
+    assert exc_info.value.model == "test-model"
+
+
+@pytest.mark.parametrize(
+    "status_code",
+    [400, 401, 403, 404, 422],
+)
+def test_openai_provider_marks_permanent_http_statuses_non_retryable(
+    status_code,
+):
+    client, configured_client = make_client()
+
+    configured_client.responses.create.side_effect = (
+        openai.APIStatusError(
+            message="Permanent HTTP failure",
+            response=MagicMock(status_code=status_code),
+            body=None,
+        )
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    with pytest.raises(LLMProviderError) as exc_info:
+        provider.generate(make_request())
+
+    assert exc_info.value.retryable is False

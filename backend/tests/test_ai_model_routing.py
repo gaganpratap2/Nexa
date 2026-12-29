@@ -329,3 +329,69 @@ def test_rejects_duplicate_even_when_one_candidate_is_disabled():
             RoutingContext(task="generation"),
             [first, duplicate],
         )
+
+
+
+
+def test_normalizes_provider_identifier():
+    candidate = ModelCandidate(
+        provider=" OPENAI ",
+        model=" gpt-test ",
+        supported_tasks=("generation",),
+    )
+
+    assert candidate.provider == "openai"
+    assert candidate.model == "gpt-test"
+
+
+def test_normalizes_supported_task_identifiers():
+    candidate = ModelCandidate(
+        provider="openai",
+        model="gpt-test",
+        supported_tasks=(" Generation ", " SUMMARIZATION "),
+    )
+
+    assert candidate.supported_tasks == (
+        "generation",
+        "summarization",
+    )
+
+
+def test_normalizes_routing_context_task():
+    context = RoutingContext(task=" GENERATION ")
+
+    assert context.task == "generation"
+
+
+def test_routing_works_with_normalized_task_identifiers():
+    candidate = ModelCandidate(
+        provider="openai",
+        model="gpt-test",
+        supported_tasks=(" Generation ",),
+    )
+
+    decision = DeterministicModelRouter().route(
+        RoutingContext(task=" GENERATION "),
+        [candidate],
+    )
+
+    assert decision.candidate.model == "gpt-test"
+
+
+def test_rejects_duplicate_tasks_after_normalization():
+    with pytest.raises(ValueError, match="duplicate"):
+        ModelCandidate(
+            provider="openai",
+            model="gpt-test",
+            supported_tasks=("generation", " GENERATION "),
+        )
+
+
+def test_model_name_remains_case_sensitive():
+    candidate = ModelCandidate(
+        provider="openai",
+        model="GPT-Test",
+        supported_tasks=("generation",),
+    )
+
+    assert candidate.model == "GPT-Test"

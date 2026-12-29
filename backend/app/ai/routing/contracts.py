@@ -1,3 +1,4 @@
+
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -25,7 +26,13 @@ class ModelCandidate:
             ("model", self.model),
         ):
             if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{field_name} must be a non-empty string.")
+                raise ValueError(
+                    f"{field_name} must be a non-empty string."
+                )
+
+        # Normalize identifiers once at the contract boundary.
+        object.__setattr__(self, "provider", self.provider.strip().lower())
+        object.__setattr__(self, "model", self.model.strip())
 
         if not isinstance(self.supported_tasks, tuple):
             raise ValueError("supported_tasks must be a tuple.")
@@ -33,9 +40,26 @@ class ModelCandidate:
         if not self.supported_tasks:
             raise ValueError("At least one supported task is required.")
 
+        normalized_tasks = []
+
         for task in self.supported_tasks:
             if not isinstance(task, str) or not task.strip():
-                raise ValueError("Supported task names must be non-empty strings.")
+                raise ValueError(
+                    "Supported task names must be non-empty strings."
+                )
+
+            normalized_tasks.append(task.strip().lower())
+
+        if len(normalized_tasks) != len(set(normalized_tasks)):
+            raise ValueError(
+                "supported_tasks cannot contain duplicate task identifiers."
+            )
+
+        object.__setattr__(
+            self,
+            "supported_tasks",
+            tuple(normalized_tasks),
+        )
 
         if not isinstance(self.enabled, bool):
             raise ValueError("enabled must be a boolean.")
@@ -45,7 +69,9 @@ class ModelCandidate:
             or not isinstance(self.priority, int)
             or self.priority < 0
         ):
-            raise ValueError("priority must be a non-negative integer.")
+            raise ValueError(
+                "priority must be a non-negative integer."
+            )
 
         for field_name, value in (
             ("input_cost_per_million", self.input_cost_per_million),
@@ -57,7 +83,8 @@ class ModelCandidate:
                 or value < 0
             ):
                 raise ValueError(
-                    f"{field_name} must be a finite non-negative Decimal or None."
+                    f"{field_name} must be a finite "
+                    "non-negative Decimal or None."
                 )
 
         for field_name, value in (
@@ -89,6 +116,12 @@ class RoutingContext:
         if not isinstance(self.task, str) or not self.task.strip():
             raise ValueError("task must be a non-empty string.")
 
+        object.__setattr__(
+            self,
+            "task",
+            self.task.strip().lower(),
+        )
+
         if (
             isinstance(self.estimated_input_tokens, bool)
             or not isinstance(self.estimated_input_tokens, int)
@@ -113,7 +146,8 @@ class RoutingContext:
             or self.max_cost_usd < 0
         ):
             raise ValueError(
-                "max_cost_usd must be a finite non-negative Decimal or None."
+                "max_cost_usd must be a finite "
+                "non-negative Decimal or None."
             )
 
 
@@ -138,5 +172,6 @@ class RoutingDecision:
             or self.estimated_cost_usd < 0
         ):
             raise ValueError(
-                "estimated_cost_usd must be a finite non-negative Decimal or None."
+                "estimated_cost_usd must be a finite "
+                "non-negative Decimal or None."
             )

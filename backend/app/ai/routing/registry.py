@@ -48,10 +48,13 @@ class ModelRegistry:
 
         adapter_model = getattr(provider_adapter, "model", None)
 
-        if adapter_model is not None and adapter_model != candidate.model:
+        if adapter_model is not None and (
+            not isinstance(adapter_model, str)
+            or adapter_model.strip() != candidate.model
+        ):
             raise ModelRegistrationError(
                 "Provider adapter model does not match candidate model."
-            )
+            )       
 
         key = self._key(candidate.provider, candidate.model)
 

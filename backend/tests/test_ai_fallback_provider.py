@@ -244,3 +244,163 @@ def test_invalid_provider_response_is_rejected():
 
     with pytest.raises(TypeError, match="LLMResponse"):
         fallback.generate(make_request())
+
+
+
+import time
+
+
+def test_fallback_passes_only_remaining_execution_budget():
+    class TimedProvider:
+        def __init__(self, model, error=None, delay=0):
+            self.model = model
+            self.error = error
+            self.delay = delay
+            self.received_timeouts = []
+
+        def generate(self, request):
+            self.received_timeouts.append(request.timeout_seconds)
+
+            if self.delay:
+                time.sleep(self.delay)
+
+            if self.error:
+                raise self.error
+
+            return LLMResponse(
+                content="Success",
+                provider="openai",
+                model=self.model,
+            )
+
+    primary = TimedProvider(
+        "primary",
+        error=LLMProviderError(
+            "Temporary failure",
+            retryable=True,
+        ),
+        delay=0.05,
+    )
+    secondary = TimedProvider("secondary")
+
+    fallback = make_setup([
+        ("primary", primary, 1),
+        ("secondary", secondary, 2),
+    ])
+
+    request = LLMRequest(
+        system_message="You are NEXA.",
+        user_message="Explain authentication.",
+        timeout_seconds=2.0,
+    )
+
+    response = fallback.generate(request)
+
+    assert response.model == "secondary"
+    # assert primary.received_timeouts[0] == 2.0
+    assert primary.received_timeouts[0] == pytest.approx(
+        2.0,
+        abs=0.01,
+    )
+    assert 1.0 <= secondary.received_timeouts[0] < 2.0
+
+
+def test_fallback_does_not_start_attempt_without_one_second_remaining():
+    primary = FakeProvider(
+        "primary",
+        LLMProviderError(
+            "Temporary failure",
+            retryable=True,
+        ),
+    )
+    secondary = FakeProvider("secondary")
+
+    fallback = make_setup([
+        ("primary", primary, 1),
+        ("secondary", secondary, 2),
+    ])
+
+    request = LLMRequest(
+        system_message="You are NEXA.",
+        user_message="Explain authentication.",
+        timeout_seconds=1.0,
+    )
+
+    with pytest.raises(
+        LLMProviderError,
+        match="execution budget was exhausted",
+    ):
+        fallback.generate(request)
+
+    assert primary.calls == 1
+    assert secondary.calls == 0
+
+
+def test_late_success_is_rejected_after_execution_budget():
+    class SlowProvider:
+        def __init__(self):
+            self.calls = 0
+
+        def generate(self, request):
+            self.calls += 1
+            time.sleep(1.1)
+
+            return LLMResponse(
+                content="Late response",
+                provider="openai",
+                model="primary",
+            )
+
+    primary = SlowProvider()
+    secondary = FakeProvider("secondary")
+
+    fallback = make_setup([
+        ("primary", primary, 1),
+        ("secondary", secondary, 2),
+    ])
+
+    request = LLMRequest(
+        system_message="You are NEXA.",
+        user_message="Explain authentication.",
+        timeout_seconds=1.0,
+    )
+
+    with pytest.raises(
+        LLMProviderError,
+        match="execution budget was exhausted",
+    ):
+        fallback.generate(request)
+
+    assert primary.calls == 1
+    assert secondary.calls == 0
+
+
+def test_total_budget_includes_routing_context_creation():
+    primary = FakeProvider("primary")
+    secondary = FakeProvider("secondary")
+
+    fallback = make_setup([
+        ("primary", primary, 1),
+        ("secondary", secondary, 2),
+    ])
+
+    def slow_context_factory(request):
+        time.sleep(1.05)
+        return make_context(request)
+
+    fallback.context_factory = slow_context_factory
+
+    request = LLMRequest(
+        system_message="You are NEXA.",
+        user_message="Explain authentication.",
+        timeout_seconds=1.0,
+    )
+
+    with pytest.raises(
+        LLMProviderError,
+        match="execution budget was exhausted",
+    ):
+        fallback.generate(request)
+
+    assert primary.calls == 0
+    assert secondary.calls == 0

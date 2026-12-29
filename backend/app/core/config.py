@@ -1,4 +1,4 @@
-
+from pydantic import Field, SecretStr, field_validator
 from functools import lru_cache
 from pathlib import Path
 
@@ -50,22 +50,48 @@ class Settings(BaseSettings):
     EMBEDDING_DIMENSION: int = 384
 
     # LLM configuration
+        # LLM configuration
     LLM_PROVIDER: str = "openai"
     OPENAI_API_KEY: SecretStr | None = None
     OPENAI_MODEL: str | None = None
 
-    LLM_MAX_OUTPUT_TOKENS: int = 1024
-    LLM_TEMPERATURE: float = 0.2
-    LLM_TIMEOUT_SECONDS: float = 60.0
-    OPENAI_MAX_RETRIES: int = 2
+    LLM_MAX_OUTPUT_TOKENS: int = Field(default=1024, gt=0)
+    LLM_TEMPERATURE: float = Field(default=0.2, ge=0.0, le=2.0)
+    LLM_TIMEOUT_SECONDS: float = Field(default=60.0, ge=1.0, le=300.0)
+
+    OPENAI_MAX_RETRIES: int = Field(default=2, ge=0)
 
     LLM_FALLBACK_MODELS: str = ""
-    LLM_FALLBACK_MAX_ATTEMPTS: int = 2
-
-
-    # LLM pricing configuration
+    LLM_FALLBACK_MAX_ATTEMPTS: int = Field(default=2, ge=1)
+    
+        # LLM pricing configuration
     LLM_PRICING_JSON: str = "{}"
     LLM_PRICING_VERSION: str = "unconfigured"
+
+    @field_validator("LLM_FALLBACK_MODELS")
+    @classmethod
+    def validate_fallback_models(cls, value: str) -> str:
+        if not isinstance(value, str):
+            raise ValueError("LLM_FALLBACK_MODELS must be a string.")
+
+        value = value.strip()
+
+        if not value:
+            return ""
+
+        models = [item.strip() for item in value.split(",")]
+
+        if any(not model for model in models):
+            raise ValueError(
+                "LLM_FALLBACK_MODELS contains an empty model name."
+            )
+
+        if len(models) != len(set(models)):
+            raise ValueError(
+                "LLM_FALLBACK_MODELS contains duplicate model names."
+            )
+
+        return ",".join(models)
 
 
         # OpenTelemetry configuration
