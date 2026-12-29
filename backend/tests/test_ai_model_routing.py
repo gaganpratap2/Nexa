@@ -1,3 +1,4 @@
+
 from decimal import Decimal
 
 import pytest
@@ -5,13 +6,13 @@ import pytest
 from app.ai.routing.contracts import (
     ModelCandidate,
     RoutingContext,
-    RoutingDecision,
 )
 from app.ai.routing.exceptions import NoEligibleModelError
 from app.ai.routing.router import (
     DeterministicModelRouter,
     ModelRouter,
 )
+from app.services.llm_pricing import LLMPricingCalculator
 
 
 @pytest.fixture
@@ -35,6 +36,25 @@ def candidates():
             output_cost_per_million=Decimal("2"),
             max_context_tokens=8000,
         ),
+    )
+
+
+@pytest.fixture
+def pricing_calculator():
+    return LLMPricingCalculator(
+        pricing={
+            "openai": {
+                "model-expensive": {
+                    "input_cost_per_million": "10",
+                    "output_cost_per_million": "20",
+                },
+                "model-efficient": {
+                    "input_cost_per_million": "1",
+                    "output_cost_per_million": "2",
+                },
+            }
+        },
+        pricing_version="test-v1",
     )
 
 
@@ -119,8 +139,10 @@ def test_rejects_model_exceeding_output_limit():
         )
 
 
-def test_enforces_cost_budget(candidates):
-    router = DeterministicModelRouter()
+def test_enforces_cost_budget(candidates, pricing_calculator):
+    router = DeterministicModelRouter(
+        pricing_calculator=pricing_calculator,
+    )
 
     decision = router.route(
         RoutingContext(
@@ -137,7 +159,14 @@ def test_enforces_cost_budget(candidates):
 
 
 def test_rejects_unknown_pricing_when_budget_is_required():
-    router = DeterministicModelRouter()
+    calculator = LLMPricingCalculator(
+        pricing={},
+        pricing_version="test-v1",
+    )
+
+    router = DeterministicModelRouter(
+        pricing_calculator=calculator,
+    )
 
     candidate = ModelCandidate(
         provider="openai",
@@ -180,3 +209,51 @@ def test_rejects_empty_candidates():
             RoutingContext(task="generation"),
             [],
         )
+
+
+def test_calculates_cost_using_centralized_pricing(pricing_calculator):
+    router = DeterministicModelRouter(
+        pricing_calculator=pricing_calculator,
+    )
+
+    candidate = ModelCandidate(
+        provider="openai",
+        model="model-efficient",
+        supported_tasks=("generation",),
+    )
+
+    decision = router.route(
+        RoutingContext(
+            task="generation",
+            estimated_input_tokens=1000,
+            requested_output_tokens=1000,
+        ),
+        [candidate],
+    )
+
+    assert decision.estimated_cost_usd == Decimal("0.003")
+
+
+def test_budget_accepts_exact_cost_boundary(pricing_calculator):
+    router = DeterministicModelRouter(
+        pricing_calculator=pricing_calculator,
+    )
+
+    candidate = ModelCandidate(
+        provider="openai",
+        model="model-efficient",
+        supported_tasks=("generation",),
+    )
+
+    decision = router.route(
+        RoutingContext(
+            task="generation",
+            estimated_input_tokens=1000,
+            requested_output_tokens=1000,
+            max_cost_usd=Decimal("0.003"),
+        ),
+        [candidate],
+    )
+
+    assert decision.candidate.model == "model-efficient"
+    assert decision.estimated_cost_usd == Decimal("0.003")

@@ -24,12 +24,14 @@ class LLMProviderError(RuntimeError):
         provider: str = "openai",
         model: str | None = None,
         latency_ms: int | None = None,
+        retryable: bool = False,
     ):
         super().__init__(message)
         self.request_id = request_id
         self.provider = provider
         self.model = model
         self.latency_ms = latency_ms
+        self.retryable = retryable
 
 
 class OpenAIProvider:
@@ -188,21 +190,46 @@ class OpenAIProvider:
             raise
 
         except openai.APIError as exc:
-            latency_ms = get_latency_ms()
+            latency_ms = int(
+                (time.perf_counter() - started_at) * 1000
+            )
 
-            self._log_request(
-                request_id=request_id,
-                status="failure",
-                started_at=started_at,
-                error_type=type(exc).__name__,
+            status_code = getattr(exc, "status_code", None)
+
+            retryable = isinstance(
+                exc,
+                (
+                    openai.APIConnectionError,
+                    openai.APITimeoutError,     
+                    openai.RateLimitError,
+                    openai.InternalServerError,
+                ),
+            ) or (
+                isinstance(status_code, int)
+                and status_code >= 500
+                    )
+
+            logger.warning(
+                "llm_request_failed",
+                extra={
+                    "request_id": request_id,
+                    "provider": "openai",
+                    "model": self.model,
+                    "latency_ms": latency_ms,
+                    "status": "failure",
+                    "error_type": type(exc).__name__,
+                    "retryable": retryable,
+                },
             )
 
             raise LLMProviderError(
                 "OpenAI request failed. Check provider configuration, "
                 "network connectivity, quota, and request limits.",
                 request_id=request_id,
+                provider="openai",
                 model=self.model,
                 latency_ms=latency_ms,
+                retryable=retryable,
             ) from exc
 
         except Exception as exc:

@@ -341,3 +341,72 @@ def test_openai_provider_error_contains_request_metadata():
     assert error.model == "test-model"
     assert error.latency_ms is not None
     assert error.latency_ms >= 0
+
+
+@pytest.mark.parametrize(
+    "exception_factory",
+    [
+        lambda: openai.APIConnectionError(
+            request=MagicMock()
+        ),
+        lambda: openai.APITimeoutError(
+            request=MagicMock()
+        ),
+        lambda: openai.RateLimitError(
+            message="Rate limited",
+            response=MagicMock(status_code=429),
+            body=None,
+        ),
+        lambda: openai.InternalServerError(
+            message="Server error",
+            response=MagicMock(status_code=500),
+            body=None,
+        ),
+    ],
+)
+def test_openai_provider_marks_transient_errors_retryable(
+    exception_factory,
+):
+    client, configured_client = make_client()
+
+    configured_client.responses.create.side_effect = (
+        exception_factory()
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    with pytest.raises(LLMProviderError) as exc_info:
+        provider.generate(make_request())
+
+    assert exc_info.value.retryable is True
+
+
+def test_openai_provider_marks_authentication_error_non_retryable():
+    client, configured_client = make_client()
+
+    configured_client.responses.create.side_effect = (
+        openai.AuthenticationError(
+            message="Authentication failed",
+            response=MagicMock(status_code=401),
+            body=None,
+        )
+    )
+
+    provider = OpenAIProvider(
+        model="test-model",
+        client=client,
+    )
+
+    with pytest.raises(LLMProviderError) as exc_info:
+        provider.generate(make_request())
+
+    assert exc_info.value.retryable is False
+
+
+def test_llm_provider_error_defaults_to_non_retryable():
+    error = LLMProviderError("Unknown provider failure")
+
+    assert error.retryable is False

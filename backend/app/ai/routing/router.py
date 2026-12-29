@@ -7,6 +7,7 @@ from app.ai.routing.contracts import (
     RoutingDecision,
 )
 from app.ai.routing.exceptions import NoEligibleModelError
+from app.services.llm_pricing import LLMPricingCalculator
 
 
 @runtime_checkable
@@ -23,53 +24,62 @@ class ModelRouter(Protocol):
 
 class DeterministicModelRouter:
     """
-    Selects a model using task compatibility, availability,
-    token limits, optional cost constraints, and priority.
+    Selects models using task compatibility, availability,
+    token limits, centralized pricing, budget constraints,
+    and deterministic priority.
     """
 
-    @staticmethod
+    def __init__(
+        self,
+        pricing_calculator: LLMPricingCalculator | None = None,
+    ) -> None:
+        self.pricing_calculator = (
+            pricing_calculator or LLMPricingCalculator.from_settings()
+        )
+
     def _estimate_cost(
+        self,
         candidate: ModelCandidate,
         context: RoutingContext,
-    ) ->Decimal | None:
-        if (
-            candidate.input_cost_per_million is None
-            or candidate.output_cost_per_million is None
-        ):
+    ) -> Decimal | None:
+        estimate = self.pricing_calculator.calculate(
+            provider=candidate.provider,
+            model=candidate.model,
+            input_tokens=context.estimated_input_tokens,
+            output_tokens=context.requested_output_tokens,
+        )
+
+        if estimate is None:
             return None
 
-        input_cost = (
-            Decimal(context.estimated_input_tokens)
-            * candidate.input_cost_per_million
-            / Decimal(1_000_000)
-        )
+        return estimate.estimated_cost_usd
 
-        output_cost = (
-            Decimal(context.requested_output_tokens)
-            * candidate.output_cost_per_million
-            / Decimal(1_000_000)
-        )
-
-        return input_cost + output_cost
-
-
-    def route(
+    def route_all(
         self,
         context: RoutingContext,
         candidates: Iterable[ModelCandidate],
-    ) -> RoutingDecision:
+    ) -> tuple[RoutingDecision, ...]:
+        """Return every eligible candidate in deterministic priority order."""
 
         if not isinstance(context, RoutingContext):
             raise TypeError("context must be a RoutingContext.")
 
-        
         candidates = tuple(candidates)
 
         if not candidates:
-            raise NoEligibleModelError("No model candidates were provided.")
+            raise NoEligibleModelError(
+                "No model candidates were provided."
+            )
 
-        eligible: list[tuple[ModelCandidate, Decimal | None]] = []
-        
+        eligible: list[
+            tuple[ModelCandidate, Decimal | None]
+        ] = []
+
+        total_tokens = (
+            context.estimated_input_tokens
+            + context.requested_output_tokens
+        )
+
         for candidate in candidates:
             if not isinstance(candidate, ModelCandidate):
                 raise TypeError(
@@ -81,11 +91,6 @@ class DeterministicModelRouter:
 
             if context.task not in candidate.supported_tasks:
                 continue
-
-            total_tokens = (
-                context.estimated_input_tokens
-                + context.requested_output_tokens
-            )
 
             if (
                 candidate.max_context_tokens is not None
@@ -100,16 +105,17 @@ class DeterministicModelRouter:
             ):
                 continue
 
-            estimated_cost = self._estimate_cost(candidate, context)
+            estimated_cost = self._estimate_cost(
+                candidate,
+                context,
+            )
 
-            if (
-                context.max_cost_usd is not None
-                and (
-                    estimated_cost is None
-                    or estimated_cost > context.max_cost_usd
-                )
-            ):
-                continue
+            if context.max_cost_usd is not None:
+                if estimated_cost is None:
+                    continue
+
+                if estimated_cost > context.max_cost_usd:
+                    continue
 
             eligible.append((candidate, estimated_cost))
 
@@ -126,16 +132,27 @@ class DeterministicModelRouter:
             )
         )
 
+        return tuple(
+            RoutingDecision(
+                candidate=candidate,
+                reason=(
+                    f"Selected {candidate.provider}/{candidate.model} "
+                    "because it is eligible and has the highest "
+                    "routing priority."
+                ),
+                estimated_cost_usd=estimated_cost,
+            )
+            for candidate, estimated_cost in eligible
+        )
 
-        selected, estimated_cost = eligible[0]
+    def route(
+        self,
+        context: RoutingContext,
+        candidates: Iterable[ModelCandidate],
+    ) -> RoutingDecision:
+        """Preserve the original single-model routing interface."""
 
-        return RoutingDecision(
-            candidate=selected,
-            reason=(
-                f"Selected {selected.provider}/{selected.model} "
-                f"because it is eligible and has the highest routing priority."
-            ),
-            estimated_cost_usd=estimated_cost,
-        )    
-
-
+        return self.route_all(
+            context=context,
+            candidates=candidates,
+        )[0]
