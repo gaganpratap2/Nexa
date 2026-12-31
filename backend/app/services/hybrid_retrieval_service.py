@@ -12,6 +12,7 @@ from app.services.hybrid_retrieval_contracts import (
     HybridSearchCandidate,
 )
 
+from app.services.retrieval_filters import validate_metadata_filters
 
 def hybrid_search(
     db: Session,
@@ -21,6 +22,7 @@ def hybrid_search(
     sparse_top_k: int = 10,
     min_similarity: float | None = None,
     embedding_service: EmbeddingService | None = None,
+    metadata_filters: dict[str, str] | None = None,
 ) -> HybridRetrievalResult:
     """
     Execute dense and sparse retrieval and merge candidates by chunk identity.
@@ -33,6 +35,7 @@ def hybrid_search(
 
     _validate_top_k("dense_top_k", dense_top_k)
     _validate_top_k("sparse_top_k", sparse_top_k)
+    validated_filters = validate_metadata_filters(metadata_filters)
 
     dense_results = retrieval_service.semantic_search(
         db=db,
@@ -41,6 +44,7 @@ def hybrid_search(
         top_k=dense_top_k,
         embedding_service=embedding_service,
         min_similarity=min_similarity,
+        metadata_filters=validated_filters,
     )
 
     sparse_results = sparse_retrieval_service.sparse_search(
@@ -48,6 +52,7 @@ def hybrid_search(
         organization_id=organization_id,
         query=query.strip(),
         top_k=sparse_top_k,
+        metadata_filters=validated_filters,
     )
 
     # Intermediate representation keyed by the stable chunk identity.

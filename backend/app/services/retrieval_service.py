@@ -10,6 +10,8 @@ from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 from app.services.embedding_service import EmbeddingService
 
+from app.services.retrieval_filters import apply_document_metadata_filters
+
 
 @dataclass(frozen=True)
 class SearchResult:
@@ -26,6 +28,7 @@ def semantic_search(
     organization_id: UUID,
     query: str,
     top_k: int = 5,
+    metadata_filters: dict[str, str] | None = None,
     embedding_service: EmbeddingService | None = None,
     min_similarity: float | None = None,
 ) -> list[SearchResult]:
@@ -92,6 +95,11 @@ def semantic_search(
             Document.status == "completed",
             DocumentChunk.embedding.is_not(None),
         )
+    )
+
+    search_query = apply_document_metadata_filters(
+        search_query,
+        metadata_filters,
     )
 
     # Convert minimum similarity into maximum cosine distance.

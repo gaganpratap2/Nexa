@@ -11,6 +11,10 @@ from sqlalchemy.orm import Session
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 
+from app.services.retrieval_filters import (
+    apply_document_metadata_filters,
+)
+
 
 @dataclass(frozen=True)
 class SparseSearchResult:
@@ -27,6 +31,7 @@ def sparse_search(
     db: Session,
     organization_id: UUID,
     query: str,
+    metadata_filters: dict[str, str] | None = None,
     top_k: int = 5,
 ) -> list[SparseSearchResult]:
     """
@@ -35,6 +40,7 @@ def sparse_search(
     Uses the English text-search configuration. Results are ranked by
     ts_rank_cd, with deterministic document/chunk tie-breakers.
     """
+
     if not isinstance(query, str) or not query.strip():
         raise ValueError("query must be a non-empty string")
 
@@ -61,7 +67,7 @@ def sparse_search(
         search_query,
     )
 
-    rows = (
+    search_query_builder = (
         db.query(
             DocumentChunk,
             Document.filename,
@@ -71,7 +77,8 @@ def sparse_search(
             Document,
             and_(
                 Document.id == DocumentChunk.document_id,
-                Document.organization_id == DocumentChunk.organization_id,
+                Document.organization_id
+                == DocumentChunk.organization_id,
             ),
         )
         .filter(
@@ -81,6 +88,16 @@ def sparse_search(
             DocumentChunk.embedding.isnot(None),
             search_vector.op("@@")(search_query),
         )
+    )
+
+    # Apply metadata filters before ordering and limiting.
+    search_query_builder = apply_document_metadata_filters(
+        search_query_builder,
+        metadata_filters,
+    )
+
+    rows = (
+        search_query_builder
         .order_by(
             rank_expression.desc(),
             DocumentChunk.document_id.asc(),
@@ -96,6 +113,7 @@ def sparse_search(
         chunk, filename, score = row
 
         numeric_score = float(score)
+
         if not math.isfinite(numeric_score):
             continue
 
